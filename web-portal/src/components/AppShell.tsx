@@ -2,56 +2,79 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { useAuth } from "./AuthProvider";
+import { CommandPalette, PaletteItem } from "./CommandPalette";
 import {
   IconAudit,
   IconHome,
-  IconLogout,
   IconPulse,
   IconReview,
+  IconSearch,
+  IconShield,
   IconTasks,
   ToolIcon,
 } from "./Icons";
+import { useTheme } from "./ThemeProvider";
 
 const TOOL_LINKS = [
-  { slug: "assistant-ui", label: "Engineering Assistant", roles: ["employee", "app_owner", "platform_admin"] },
-  { slug: "catalog-sample", label: "Parts & Standards", roles: ["employee", "app_owner", "platform_admin"] },
-  { slug: "schedule-hub", label: "Schedule Hub", roles: ["employee", "app_owner", "platform_admin"] },
-  { slug: "cost-estimator", label: "Cost Estimator", roles: ["employee", "app_owner", "platform_admin"] },
-  { slug: "compliance-assist", label: "Compliance & QA", roles: ["employee", "app_owner", "platform_admin"] },
-  { slug: "ops-reports", label: "Plant Operations", roles: ["employee", "app_owner", "platform_admin"] },
-  { slug: "job-runner", label: "Automation Jobs", roles: ["app_owner", "platform_admin"] },
-  { slug: "vm-access-stub", label: "Lab Access", roles: ["app_owner", "platform_admin"] },
+  { slug: "cost-estimator", label: "Cost Estimator", desc: "Bill of Materials decimal calculator & saved snapshots", roles: ["employee", "app_owner", "platform_admin"], pill: "" },
+  { slug: "schedule-hub", label: "Schedule Hub", desc: "Gantt timeline, dependency cycle checks & capacity", roles: ["employee", "app_owner", "platform_admin"], pill: "" },
+  { slug: "compliance-assist", label: "Compliance & QA", desc: "Evidence intake & requirement traceability matrix", roles: ["employee", "app_owner", "platform_admin"], pill: "" },
+  { slug: "ops-reports", label: "Plant Operations", desc: "Site equipment status & utilization telemetry", roles: ["employee", "app_owner", "platform_admin"], pill: "" },
+  { slug: "catalog-sample", label: "Parts & Standards", desc: "Standardized engineering components & lead times", roles: ["employee", "app_owner", "platform_admin"], pill: "" },
+  { slug: "assistant-ui", label: "Engineering Assistant", desc: "Grounded SOP Q&A with verified citations", roles: ["employee", "app_owner", "platform_admin"], pill: "AI" },
+  { slug: "job-runner", label: "Automation Jobs", desc: "Allowlisted validation jobs & run history", roles: ["app_owner", "platform_admin"], pill: "" },
+  { slug: "vm-access-stub", label: "Lab Access", desc: "Role-based lab VM entitlement requests", roles: ["app_owner", "platform_admin"], pill: "STUB" },
 ];
 
 const ROLE_LABELS: Record<string, string> = {
-  employee: "Employee",
-  app_owner: "App Owner",
-  platform_admin: "Admin",
+  employee: "employee",
+  app_owner: "app_owner",
+  platform_admin: "admin",
 };
 
 function initials(name: string): string {
   const parts = name.replace(/\(.*?\)/g, "").trim().split(/\s+/).filter(Boolean);
-  return (parts.slice(0, 2).map((p) => p[0]?.toUpperCase() || "").join("")) || "EU";
+  return parts.slice(0, 2).map((p) => p[0]?.toUpperCase() || "").join("") || "EW";
 }
 
-function pageTitleFromPath(pathname: string): string {
-  if (pathname === "/") return "Engineering Hub";
-  if (pathname === "/tasks") return "My Tasks";
-  if (pathname === "/reviews") return "Drafts & Reviews";
-  if (pathname === "/status") return "Platform Status";
-  if (pathname === "/audit") return "Audit Log";
-  if (pathname.startsWith("/tools/")) {
-    const slug = pathname.replace("/tools/", "");
-    return TOOL_LINKS.find((t) => t.slug === slug)?.label || slug;
-  }
-  return "Engineering Workspace";
+function BrandGlobe() {
+  return (
+    <svg width="26" height="26" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+      <defs>
+        <radialGradient id="ewpGlobe" cx="35%" cy="30%" r="70%">
+          <stop offset="0%" stopColor="#38bdf8" />
+          <stop offset="55%" stopColor="#0284c7" />
+          <stop offset="100%" stopColor="#0b3b75" />
+        </radialGradient>
+      </defs>
+      <circle cx="16" cy="16" r="13" fill="url(#ewpGlobe)" />
+      <ellipse cx="16" cy="16" rx="13" ry="5.5" stroke="#e0f2fe" strokeOpacity="0.85" strokeWidth="1.2" transform="rotate(-18 16 16)" />
+      <ellipse cx="16" cy="16" rx="6" ry="13" stroke="#e0f2fe" strokeOpacity="0.7" strokeWidth="1.2" transform="rotate(22 16 16)" />
+      <circle cx="11" cy="12" r="1.6" fill="#fff" />
+      <circle cx="21" cy="19" r="1.6" fill="#fff" />
+      <circle cx="20" cy="10" r="1.3" fill="#bae6fd" />
+    </svg>
+  );
 }
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { user, loading, logout } = useAuth();
+  const { mode, cycle } = useTheme();
+  const [paletteOpen, setPaletteOpen] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   if (pathname === "/login") {
     return <>{children}</>;
@@ -62,27 +85,37 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const canViewStatus = role === "app_owner" || role === "platform_admin";
   const canViewAudit = role === "platform_admin";
 
+  const paletteItems: PaletteItem[] = [
+    { label: "Launchpad", href: "/", group: "Workspace", desc: "Unified engineering launchpad" },
+    { label: "My Tasks", href: "/tasks", group: "Workspace", desc: "Owner-only private task tracker" },
+    { label: "Drafts & Reviews", href: "/reviews", group: "Workspace", desc: "Frozen SHA-256 review snapshots" },
+    ...visibleTools.map((t) => ({ label: t.label, href: `/tools/${t.slug}`, group: "Applications", desc: t.desc })),
+    ...(canViewStatus ? [{ label: "Platform Status", href: "/status", group: "Admin", desc: "Live DB & 9-service health probes" }] : []),
+    ...(canViewAudit ? [{ label: "Audit Log", href: "/audit", group: "Admin", desc: "Sanitized append-only security events" }] : []),
+    { label: "Profile & Access", href: "/profile", group: "Account", desc: "Account identity & role permissions" },
+  ];
+
   return (
     <div className="shell">
       <aside className="sidebar">
-        <div className="brand">
-          <div className="brand-mark">EW</div>
+        <Link href="/" className="brand-pill">
+          <BrandGlobe />
           <div>
-            <div className="brand-title">Engineering Hub</div>
-            <div className="brand-sub">Enterprise Workspace</div>
+            <div className="brand-wordmark">EWP HUB</div>
+            <div className="brand-tag">Engineering Portal</div>
           </div>
-        </div>
+        </Link>
 
         <nav className="nav-group">
           <div className="nav-group-label">Workspace</div>
           <Link href="/" className={`nav-link ${pathname === "/" ? "active" : ""}`}>
-            <IconHome /> Home
+            <span className="nav-link-inner"><IconHome /> Launchpad</span>
           </Link>
           <Link href="/tasks" className={`nav-link ${pathname === "/tasks" ? "active" : ""}`}>
-            <IconTasks /> My Tasks
+            <span className="nav-link-inner"><IconTasks /> My Tasks</span>
           </Link>
           <Link href="/reviews" className={`nav-link ${pathname === "/reviews" ? "active" : ""}`}>
-            <IconReview /> Drafts &amp; Reviews
+            <span className="nav-link-inner"><IconReview /> Drafts &amp; Reviews</span>
           </Link>
         </nav>
 
@@ -93,7 +126,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               const href = `/tools/${tool.slug}`;
               return (
                 <Link key={tool.slug} href={href} className={`nav-link ${pathname === href ? "active" : ""}`}>
-                  <ToolIcon slug={tool.slug} /> {tool.label}
+                  <span className="nav-link-inner"><ToolIcon slug={tool.slug} /> {tool.label}</span>
+                  {tool.pill && <span className="nav-pill">{tool.pill}</span>}
                 </Link>
               );
             })}
@@ -102,67 +136,64 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         {(canViewStatus || canViewAudit) && (
           <nav className="nav-group">
-            <div className="nav-group-label">Administration</div>
+            <div className="nav-group-label">Platform</div>
             {canViewStatus && (
               <Link href="/status" className={`nav-link ${pathname === "/status" ? "active" : ""}`}>
-                <IconPulse /> Platform Status
+                <span className="nav-link-inner"><IconPulse /> Platform Status</span>
               </Link>
             )}
             {canViewAudit && (
               <Link href="/audit" className={`nav-link ${pathname === "/audit" ? "active" : ""}`}>
-                <IconAudit /> Audit Log
+                <span className="nav-link-inner"><IconAudit /> Audit Log</span>
               </Link>
             )}
           </nav>
         )}
 
-        <div className="sidebar-footer">
-          {loading ? (
-            <div style={{ fontSize: 12, color: "var(--sidebar-muted)", padding: "0 8px" }}>Loading session…</div>
-          ) : user ? (
-            <>
-              <div className="profile-card">
-                <div className="avatar">{initials(user.display_name)}</div>
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ color: "#f8fafc", fontWeight: 600, fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                    {user.display_name.replace(/\s*\(Synthetic\)/i, "")}
-                  </div>
-                  <div style={{ color: "#94a3b8", fontSize: 11.5 }}>
-                    {ROLE_LABELS[user.platform_role] || user.platform_role}
-                  </div>
-                </div>
-              </div>
-              <button className="signout-btn" onClick={() => void logout()}>
-                <IconLogout /> Sign out
-              </button>
-            </>
-          ) : (
-            <Link href="/login" className="btn btn-primary" style={{ width: "100%" }}>
-              Sign in
-            </Link>
-          )}
-        </div>
+        <nav className="nav-group" style={{ marginTop: "auto" }}>
+          <div className="nav-group-label">Account</div>
+          <Link href="/profile" className={`nav-link ${pathname === "/profile" ? "active" : ""}`}>
+            <span className="nav-link-inner"><IconShield /> Profile &amp; Access</span>
+          </Link>
+        </nav>
       </aside>
 
       <div className="main-area">
         <header className="topbar">
-          <div className="topbar-left">
-            <span className="breadcrumb">{pageTitleFromPath(pathname)}</span>
-          </div>
+          <button type="button" className="topbar-search" onClick={() => setPaletteOpen(true)}>
+            <IconSearch size={14} />
+            <span>Search apps, tasks, routes…</span>
+            <span className="kbd">Ctrl K</span>
+          </button>
+
           <div className="topbar-right">
-            <span className="pill-env">
-              <span className="dot-live" /> Sandbox Data
-            </span>
-            {user && (
-              <div className="row" style={{ gap: 8, flexWrap: "nowrap" }}>
-                <div className="avatar avatar-sm">{initials(user.display_name)}</div>
+            <span className="status-chip"><span className="dot-live" /> 127.0.0.1:19080</span>
+            <button type="button" className="theme-btn" onClick={cycle} title="Cycle Dark / Light / Auto">
+              {mode === "dark" ? "🌙 Dark" : mode === "light" ? "☀️ Light" : "💻 Auto"}
+            </button>
+            {loading ? null : user ? (
+              <div className="user-cluster">
+                <div className="avatar">{initials(user.display_name)}</div>
+                <div className="user-meta">
+                  <span className="user-name">
+                    {user.display_name.replace(/\s*\(Synthetic\)/i, "")}
+                  </span>
+                  <button type="button" className="user-signout" onClick={() => void logout()}>
+                    Sign Out
+                  </button>
+                </div>
                 <span className="badge badge-info">{ROLE_LABELS[user.platform_role] || user.platform_role}</span>
               </div>
+            ) : (
+              <Link href="/login" className="btn btn-primary btn-sm">Sign in</Link>
             )}
           </div>
         </header>
+
         <main className="content">{children}</main>
       </div>
+
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={paletteItems} />
     </div>
   );
 }

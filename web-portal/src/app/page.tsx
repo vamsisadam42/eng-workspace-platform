@@ -3,18 +3,50 @@
 import Link from "next/link";
 import React, { useEffect, useState } from "react";
 import { useAuth } from "@/components/AuthProvider";
-import { IconSearch, ToolIcon } from "@/components/Icons";
+import { IconPlus, ToolIcon } from "@/components/Icons";
 import { apiFetch, CatalogApp, PrivateTask, ReviewSnapshot } from "@/lib/api";
 
-const DISPLAY_OVERRIDES: Record<string, { title: string; subtitle: string }> = {
-  "assistant-ui": { title: "Engineering Assistant", subtitle: "Ask questions across approved SOPs, lockout rules, and governance policies with verified citations." },
-  "catalog-sample": { title: "Parts & Standards", subtitle: "Search standardized pumps, valves, seals, sensors, and vendor lead times." },
-  "schedule-hub": { title: "Schedule Hub", subtitle: "Plan project milestones with Gantt timelines, cycle checks, and team capacity tracking." },
-  "cost-estimator": { title: "Cost Estimator", subtitle: "Build Bill of Materials estimates with verified decimal math and saved snapshots." },
-  "compliance-assist": { title: "Compliance & QA", subtitle: "Submit requirement evidence records and monitor control family coverage." },
-  "ops-reports": { title: "Plant Operations", subtitle: "Monitor live site equipment status and utilization metrics across facilities." },
-  "job-runner": { title: "Automation Jobs", subtitle: "Run approved validation workflows and inspect persisted execution history." },
-  "vm-access-stub": { title: "Lab Access", subtitle: "Review role-based engineering lab VM entitlement requests." },
+const APP_DETAILS: Record<string, { title: string; subtitle: string; meta: string }> = {
+  "cost-estimator": {
+    title: "Cost Estimator",
+    subtitle: "Industrial BoM modeling, server-side Decimal integrity, contingency checks, and saved RLS snapshots.",
+    meta: "ewp-cost-estimator · PostgreSQL 16 FORCE RLS",
+  },
+  "schedule-hub": {
+    title: "Schedule Hub",
+    subtitle: "4-week Gantt timeline, dependency cycle validation, team capacity tracking, and safe CSV export.",
+    meta: "ewp-schedule-hub · PostgreSQL 16 FORCE RLS",
+  },
+  "compliance-assist": {
+    title: "Compliance & QA",
+    subtitle: "Durable requirement evidence intake with SHA-256 receipts and control family traceability matrix.",
+    meta: "ewp-compliance-assist · PostgreSQL 16 FORCE RLS",
+  },
+  "ops-reports": {
+    title: "Plant Operations",
+    subtitle: "Live equipment status and facility utilization telemetry queried strictly via read-only reporting role.",
+    meta: "ewp-ops-reports · ewp_reporting_ro",
+  },
+  "catalog-sample": {
+    title: "Parts & Standards",
+    subtitle: "Standardized rotating, piping, thermal, instrumentation, and controls parts with lead-time tracking.",
+    meta: "ewp-catalog-sample · Read-only reference",
+  },
+  "assistant-ui": {
+    title: "Engineering Assistant",
+    subtitle: "Role-filtered Q&A across approved SOPs and operational policies with exact quoted source citations.",
+    meta: "ewp-assistant-ui · Internal ACL search",
+  },
+  "job-runner": {
+    title: "Automation Jobs",
+    subtitle: "Pre-approved engineering validation workflows with persisted execution history.",
+    meta: "ewp-job-runner · app_owner / admin",
+  },
+  "vm-access-stub": {
+    title: "Lab Access",
+    subtitle: "Role-based entitlement checks for isolated engineering lab VM environments.",
+    meta: "ewp-vm-access · Entitlement preview",
+  },
 };
 
 export default function HomePage() {
@@ -22,7 +54,6 @@ export default function HomePage() {
   const [apps, setApps] = useState<CatalogApp[]>([]);
   const [taskCount, setTaskCount] = useState(0);
   const [reviewCount, setReviewCount] = useState(0);
-  const [search, setSearch] = useState("");
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -33,119 +64,228 @@ export default function HomePage() {
       apiFetch<{ reviews: ReviewSnapshot[] }>("/api/v1/reviews"),
     ])
       .then(([cat, t, r]) => {
-        setApps(cat.apps);
-        setTaskCount(t.tasks.length);
-        setReviewCount(r.reviews.filter((x) => !x.revoked_at).length);
+        setApps(cat.apps || []);
+        setTaskCount(t.tasks?.length || 0);
+        setReviewCount((r.reviews || []).filter((x) => !x.revoked_at).length);
         setError("");
       })
-      .catch((err: Error) => setError(err.message));
+      .catch((e: Error) => setError(e.message));
   }, [user]);
 
-  if (loading) return <div className="card">Loading your workspace…</div>;
+  if (loading) return <div className="card">Loading launchpad…</div>;
 
   if (!user) {
     return (
-      <div className="card" style={{ maxWidth: 640, margin: "40px auto", textAlign: "center", padding: 36 }}>
-        <div className="brand-mark" style={{ margin: "0 auto 14px", width: 48, height: 48, fontSize: 18 }}>EW</div>
-        <h1 style={{ margin: "0 0 8px" }}>Engineering Hub</h1>
-        <p style={{ color: "var(--text-muted)", margin: "0 0 20px" }}>
-          Sign in to access your tasks, reviews, cost estimates, schedules, and engineering knowledge assistant.
-        </p>
-        <Link href="/login" className="btn btn-primary">Sign in to Workspace</Link>
+      <div className="hero-banner" style={{ padding: 36, marginTop: 20 }}>
+        <div>
+          <span className="badge badge-ok" style={{ marginBottom: 10 }}>Gateway Active · 127.0.0.1:19080</span>
+          <h2 style={{ fontSize: 28, marginBottom: 8 }}>Engineering Workspace Launchpad</h2>
+          <p>Sign in to access your role-filtered engineering applications, private tasks, frozen reviews, and operational telemetry.</p>
+        </div>
+        <Link href="/login" className="btn-hero-light">Sign In →</Link>
       </div>
     );
   }
 
   const firstName = user.display_name.replace(/\s*\(Synthetic\)/i, "").split(" ")[0] || user.username;
-  const q = search.trim().toLowerCase();
-  const filteredApps = apps.filter((a) => {
-    const ov = DISPLAY_OVERRIDES[a.app_slug];
-    const hay = `${ov?.title || a.display_name} ${ov?.subtitle || a.description || ""} ${a.owner_team}`.toLowerCase();
-    return !q || hay.includes(q);
-  });
+  const activeCount = apps.filter((a) => a.status === "active").length;
+  const stubCount = apps.filter((a) => a.status === "stub").length;
+  const canSeeStatus = user.platform_role === "app_owner" || user.platform_role === "platform_admin";
+  const canSeeAudit = user.platform_role === "platform_admin";
 
   return (
     <div>
       <div className="page-header">
         <div>
-          <h1>Welcome back, {firstName}</h1>
-          <p>Your authorized engineering applications, private tasks, and active reviews in one workspace.</p>
+          <h1>Launchpad</h1>
+          <p>Central unified launchpad for engineering applications, private workflows, and operational analytics.</p>
         </div>
-        <div className="row">
-          <Link href="/tools/assistant-ui" className="btn btn-primary">Ask Engineering Assistant</Link>
-          <Link href="/tasks" className="btn">New Task</Link>
-        </div>
+        <span className="mono" style={{ fontSize: 12, color: "var(--text-muted)" }}>
+          PostgreSQL 16 FORCE RLS · Loopback Gateway
+        </span>
       </div>
 
       {error && <div className="alert alert-error">{error}</div>}
 
-      <div className="grid grid-4" style={{ marginBottom: 24 }}>
-        <div className="kpi-card">
-          <div className="kpi-label">Available Apps</div>
-          <div className="kpi-value">{apps.length}</div>
-          <div className="kpi-sub">Authorized for your role</div>
+      {/* Deep-Navy Welcome Banner */}
+      <section className="hero-banner">
+        <div>
+          <h2>Welcome back, {firstName}</h2>
+          <p>All 9 engineering services are running isolated. Press <span className="mono" style={{ background: "rgba(255,255,255,0.12)", padding: "1px 6px", borderRadius: 4 }}>Ctrl K</span> anytime to jump between apps.</p>
         </div>
-        <div className="kpi-card">
-          <div className="kpi-label">My Open Tasks</div>
+        <div className="row">
+          <Link href="/tasks" className="btn-hero-light"><IconPlus size={14} /> New Task</Link>
+          <Link href="/tools/assistant-ui" className="btn-hero-outline">Open Assistant ↗</Link>
+        </div>
+      </section>
+
+      {/* 5-Column Top-Accent KPI Strip */}
+      <div className="grid grid-5" style={{ marginBottom: 18 }}>
+        <div className="kpi-card" style={{ ["--kpi-accent" as string]: "#3b82f6" }}>
+          <div className="kpi-top"><span>Engineering Assistant</span><span className="mono">/assistant</span></div>
+          <div className="kpi-value">Live</div>
+          <div className="kpi-sub">ACL-filtered SOPs</div>
+          <Link href="/tools/assistant-ui" className="kpi-link">Open assistant ↗</Link>
+        </div>
+        <div className="kpi-card" style={{ ["--kpi-accent" as string]: "#10b981" }}>
+          <div className="kpi-top"><span>My Private Tasks</span><span className="mono">owner-only</span></div>
           <div className="kpi-value">{taskCount}</div>
-          <div className="kpi-sub">Private to you only</div>
+          <div className="kpi-sub">Hidden from admins</div>
+          <Link href="/tasks" className="kpi-link">Open tasks →</Link>
         </div>
-        <div className="kpi-card">
-          <div className="kpi-label">Active Reviews</div>
+        <div className="kpi-card" style={{ ["--kpi-accent" as string]: "#f59e0b" }}>
+          <div className="kpi-top"><span>Active Reviews</span><span className="mono">SHA-256</span></div>
           <div className="kpi-value">{reviewCount}</div>
-          <div className="kpi-sub">Immutable snapshots</div>
+          <div className="kpi-sub">Frozen snapshots</div>
+          <Link href="/reviews" className="kpi-link">Open reviews →</Link>
         </div>
-        <div className="kpi-card">
-          <div className="kpi-label">Workspace Mode</div>
-          <div className="kpi-value" style={{ fontSize: 19, paddingTop: 4 }}>Protected</div>
-          <div className="kpi-sub">Row-level isolation active</div>
+        <div className="kpi-card" style={{ ["--kpi-accent" as string]: "#0ea5e9" }}>
+          <div className="kpi-top"><span>Authorized Apps</span><span className="mono">{user.platform_role}</span></div>
+          <div className="kpi-value">{activeCount}</div>
+          <div className="kpi-sub">{stubCount > 0 ? `${stubCount} preview` : "All active"}</div>
+          <Link href="/tools/catalog-sample" className="kpi-link">Browse catalog →</Link>
         </div>
-      </div>
-
-      <div className="row between" style={{ marginBottom: 14 }}>
-        <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>Applications</h2>
-        <div className="search-wrap">
-          <IconSearch />
-          <input
-            type="search"
-            placeholder="Filter applications…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
+        <div className="kpi-card" style={{ ["--kpi-accent" as string]: "#6366f1" }}>
+          <div className="kpi-top"><span>Gateway Health</span><span className="mono">HTTP :19080</span></div>
+          <div className="kpi-value" style={{ color: "var(--success-fg)" }}>Online</div>
+          <div className="kpi-sub">Loopback only</div>
+          <Link href={canSeeStatus ? "/status" : "/profile"} className="kpi-link">
+            {canSeeStatus ? "Check status ↗" : "View access ↗"}
+          </Link>
         </div>
       </div>
 
-      <div className="grid grid-3">
-        {filteredApps.map((app) => {
-          const ov = DISPLAY_OVERRIDES[app.app_slug];
-          return (
-            <Link
-              key={app.app_slug}
-              href={app.route_prefix}
-              className="card card-interactive"
-              style={{ marginBottom: 0, display: "flex", flexDirection: "column", color: "inherit" }}
-            >
-              <div className="row between" style={{ marginBottom: 12 }}>
-                <div className="icon-box">
-                  <ToolIcon slug={app.app_slug} size={18} />
+      {/* Main 2-Column Bento Layout */}
+      <div className="grid grid-launchpad">
+        {/* Left: Stacked Developer & Engineering Applications */}
+        <section className="card" style={{ marginBottom: 0 }}>
+          <div className="card-title">
+            <div>
+              <div>Engineering Applications</div>
+              <div className="card-subtitle">Isolated non-root microservices authorized for your role</div>
+            </div>
+            <span className="badge badge-ok">{activeCount} Live{stubCount > 0 ? ` · ${stubCount} Preview` : ""}</span>
+          </div>
+
+          <div className="spoke-list">
+            {apps.map((app) => {
+              const info = APP_DETAILS[app.app_slug];
+              return (
+                <div key={app.app_slug} className="spoke-row">
+                  <div className="icon-box"><ToolIcon slug={app.app_slug} size={18} /></div>
+                  <div className="spoke-body">
+                    <div className="spoke-head">
+                      <span className="spoke-name">{info?.title || app.display_name}</span>
+                      <span className="route-chip">{app.route_prefix}</span>
+                      <span className={`badge ${app.status === "stub" ? "badge-warn" : "badge-ok"}`}>
+                        {app.status === "stub" ? "Preview" : "Online"}
+                      </span>
+                    </div>
+                    <p className="spoke-desc">{info?.subtitle || app.description}</p>
+                    <div className="spoke-meta">{info?.meta || `${app.owner_team} · v${app.version}`}</div>
+                  </div>
+                  <Link href={app.route_prefix} className="btn btn-primary btn-sm">Launch →</Link>
                 </div>
-                <span className={`badge ${app.status === "stub" ? "badge-warn" : "badge-ok"}`}>
-                  {app.status === "stub" ? "Preview" : "Active"}
-                </span>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Right: Platform Services & Quick Resources */}
+        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <section className="card" style={{ marginBottom: 0 }}>
+            <div className="card-title">
+              <div>
+                <div>Workspace &amp; Governance</div>
+                <div className="card-subtitle">Private work, approvals, and security oversight</div>
               </div>
-              <div style={{ fontSize: 15.5, fontWeight: 700, marginBottom: 4 }}>
-                {ov?.title || app.display_name}
+            </div>
+
+            <div className="svc-row">
+              <div>
+                <div className="row" style={{ gap: 6, marginBottom: 2 }}>
+                  <strong style={{ fontSize: 13.5 }}>My Private Tasks</strong>
+                  <span className="route-chip">/tasks</span>
+                </div>
+                <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Owner-only personal engineering tracker</div>
               </div>
-              <p style={{ fontSize: 13, color: "var(--text-muted)", margin: "0 0 14px", flexGrow: 1 }}>
-                {ov?.subtitle || app.description}
-              </p>
-              <div className="row between" style={{ fontSize: 12, color: "var(--text-muted)", borderTop: "1px solid var(--border)", paddingTop: 10 }}>
-                <span>Team: {app.owner_team}</span>
-                <span style={{ color: "var(--primary)", fontWeight: 600 }}>Open →</span>
+              <Link href="/tasks" className="btn btn-sm">Open ↗</Link>
+            </div>
+
+            <div className="svc-row">
+              <div>
+                <div className="row" style={{ gap: 6, marginBottom: 2 }}>
+                  <strong style={{ fontSize: 13.5 }}>Drafts &amp; Reviews</strong>
+                  <span className="route-chip">/reviews</span>
+                </div>
+                <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Immutable snapshots &amp; instant revocation</div>
               </div>
-            </Link>
-          );
-        })}
+              <Link href="/reviews" className="btn btn-sm">Open ↗</Link>
+            </div>
+
+            {canSeeStatus && (
+              <div className="svc-row">
+                <div>
+                  <div className="row" style={{ gap: 6, marginBottom: 2 }}>
+                    <strong style={{ fontSize: 13.5 }}>Platform Status</strong>
+                    <span className="route-chip">/status</span>
+                  </div>
+                  <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Live DB latency, migrations &amp; 9/9 probes</div>
+                </div>
+                <Link href="/status" className="btn btn-sm">Inspect ↗</Link>
+              </div>
+            )}
+
+            {canSeeAudit && (
+              <div className="svc-row">
+                <div>
+                  <div className="row" style={{ gap: 6, marginBottom: 2 }}>
+                    <strong style={{ fontSize: 13.5 }}>Audit Log</strong>
+                    <span className="badge badge-warn">Admin</span>
+                  </div>
+                  <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Sanitized append-only security events</div>
+                </div>
+                <Link href="/audit" className="btn btn-sm">Admin ↗</Link>
+              </div>
+            )}
+          </section>
+
+          <section className="card" style={{ marginBottom: 0 }}>
+            <div className="card-title">
+              <div>
+                <div>Quick Resources</div>
+                <div className="card-subtitle">Common workflows &amp; live checks</div>
+              </div>
+            </div>
+
+            <div className="svc-row">
+              <div>
+                <div className="row" style={{ gap: 6, marginBottom: 2 }}>
+                  <strong style={{ fontSize: 13.5 }}>Engineering Assistant</strong>
+                  <span className="badge badge-info">AI</span>
+                </div>
+                <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Ask SOP &amp; safety policy questions</div>
+              </div>
+              <Link href="/tools/assistant-ui" className="btn btn-primary btn-sm">Launch ↗</Link>
+            </div>
+
+            <div className="svc-row">
+              <div>
+                <div style={{ fontWeight: 600, fontSize: 13.5 }}>Profile &amp; Access</div>
+                <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Inspect your role &amp; session security</div>
+              </div>
+              <Link href="/profile" className="btn btn-sm">Open →</Link>
+            </div>
+
+            <div className="svc-row">
+              <div>
+                <div style={{ fontWeight: 600, fontSize: 13.5 }}>Gateway Health Endpoint</div>
+                <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Direct loopback JSON health probe</div>
+              </div>
+              <a href="/api/v1/health" target="_blank" rel="noreferrer" className="btn btn-sm">JSON ↗</a>
+            </div>
+          </section>
+        </div>
       </div>
     </div>
   );
