@@ -6,6 +6,54 @@ import React, { useEffect, useState } from "react";
 import { useAuth } from "@/components/AuthProvider";
 import { apiFetch } from "@/lib/api";
 
+function asRecord(val: unknown): Record<string, unknown> {
+  return val && typeof val === "object" ? (val as Record<string, unknown>) : {};
+}
+
+function asArray(val: unknown): Record<string, unknown>[] {
+  return Array.isArray(val) ? (val as Record<string, unknown>[]) : [];
+}
+
+function DataTable({ rows, columns }: { rows: Record<string, unknown>[]; columns: string[] }) {
+  if (rows.length === 0) return <p style={{ color: "var(--text-muted)", fontSize: 13 }}>No records returned.</p>;
+  return (
+    <div className="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            {columns.map((c) => (
+              <th key={c}>{c.replace(/_/g, " ")}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r, i) => (
+            <tr key={i}>
+              {columns.map((c) => {
+                const v = r[c];
+                const text = Array.isArray(v) ? v.join(", ") : v === null || v === undefined ? "—" : String(v);
+                return (
+                  <td key={c} className={c.includes("sha256") || c.includes("id") || c.includes("code") ? "mono" : ""}>
+                    {c === "status" ? (
+                      <span className={`badge ${text === "running" || text === "completed" || text === "accepted" || text === "ok" ? "badge-ok" : text === "maintenance" ? "badge-warn" : "badge-info"}`}>
+                        {text}
+                      </span>
+                    ) : c === "receipt_sha256" || c === "content_sha256" ? (
+                      text.slice(0, 14) + "…"
+                    ) : (
+                      text
+                    )}
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export default function ToolPage() {
   const params = useParams<{ slug: string }>();
   const slug = String(params?.slug || "");
@@ -13,7 +61,6 @@ export default function ToolPage() {
   const [error, setError] = useState("");
   const [output, setOutput] = useState<unknown>(null);
 
-  // Inputs per tool
   const [query, setQuery] = useState("");
   const [question, setQuestion] = useState("What is the synthetic torque value for bolts?");
   const [jobName, setJobName] = useState("validate_bom");
@@ -33,29 +80,17 @@ export default function ToolPage() {
     setOutput(null);
     if (!user) return;
     if (slug === "catalog-sample") {
-      apiFetch(`/tools/catalog-sample/api/items`)
-        .then(setOutput)
-        .catch((e: Error) => setError(e.message));
+      apiFetch(`/tools/catalog-sample/api/items`).then(setOutput).catch((e: Error) => setError(e.message));
     } else if (slug === "schedule-hub") {
-      apiFetch(`/tools/schedule-hub/api/schedule`)
-        .then(setOutput)
-        .catch((e: Error) => setError(e.message));
+      apiFetch(`/tools/schedule-hub/api/schedule`).then(setOutput).catch((e: Error) => setError(e.message));
     } else if (slug === "compliance-assist") {
-      apiFetch(`/tools/compliance-assist/api/matrix`)
-        .then(setOutput)
-        .catch((e: Error) => setError(e.message));
+      apiFetch(`/tools/compliance-assist/api/matrix`).then(setOutput).catch((e: Error) => setError(e.message));
     } else if (slug === "job-runner") {
-      apiFetch(`/tools/job-runner/api/jobs`)
-        .then(setOutput)
-        .catch((e: Error) => setError(e.message));
+      apiFetch(`/tools/job-runner/api/jobs`).then(setOutput).catch((e: Error) => setError(e.message));
     } else if (slug === "ops-reports") {
-      apiFetch(`/tools/ops-reports/api/equipment`)
-        .then(setOutput)
-        .catch((e: Error) => setError(e.message));
+      apiFetch(`/tools/ops-reports/api/equipment`).then(setOutput).catch((e: Error) => setError(e.message));
     } else if (slug === "vm-access-stub") {
-      apiFetch(`/tools/vm-access-stub/api/entitlement?vm=${encodeURIComponent(vmName)}`)
-        .then(setOutput)
-        .catch((e: Error) => setError(e.message));
+      apiFetch(`/tools/vm-access-stub/api/entitlement?vm=${encodeURIComponent(vmName)}`).then(setOutput).catch((e: Error) => setError(e.message));
     }
   }, [slug, user, vmName]);
 
@@ -72,8 +107,7 @@ export default function ToolPage() {
   async function runAction(fn: () => Promise<unknown>) {
     setError("");
     try {
-      const res = await fn();
-      setOutput(res);
+      setOutput(await fn());
     } catch (e) {
       setError(e instanceof Error ? e.message : "Tool request failed.");
     }
@@ -89,6 +123,8 @@ export default function ToolPage() {
       </div>
     );
   }
+
+  const out = asRecord(output);
 
   return (
     <div>
@@ -129,12 +165,8 @@ export default function ToolPage() {
             </button>
           </div>
           <div className="row">
-            <button className="btn" onClick={() => void runAction(() => apiFetch(`/tools/schedule-hub/api/schedule`))}>
-              Refresh Schedule Analysis
-            </button>
-            <button className="btn" onClick={() => void runAction(() => apiFetch(`/tools/schedule-hub/api/saved`))}>
-              Load My Saved Schedules
-            </button>
+            <button className="btn" onClick={() => void runAction(() => apiFetch(`/tools/schedule-hub/api/schedule`))}>Refresh Schedule Analysis</button>
+            <button className="btn" onClick={() => void runAction(() => apiFetch(`/tools/schedule-hub/api/saved`))}>Load My Saved Schedules</button>
             <button
               className="btn"
               onClick={() =>
@@ -158,18 +190,9 @@ export default function ToolPage() {
       {slug === "cost-estimator" && (
         <div className="card">
           <div className="grid grid-3">
-            <div className="field">
-              <label>Snapshot Title</label>
-              <input type="text" value={saveTitle} onChange={(e) => setSaveTitle(e.target.value)} />
-            </div>
-            <div className="field">
-              <label>Quantity</label>
-              <input type="number" value={qty} onChange={(e) => setQty(Number(e.target.value))} />
-            </div>
-            <div className="field">
-              <label>Unit Cost (USD)</label>
-              <input type="text" value={unitCost} onChange={(e) => setUnitCost(e.target.value)} />
-            </div>
+            <div className="field"><label>Snapshot Title</label><input type="text" value={saveTitle} onChange={(e) => setSaveTitle(e.target.value)} /></div>
+            <div className="field"><label>Quantity</label><input type="number" value={qty} onChange={(e) => setQty(Number(e.target.value))} /></div>
+            <div className="field"><label>Unit Cost (USD)</label><input type="text" value={unitCost} onChange={(e) => setUnitCost(e.target.value)} /></div>
           </div>
           <div className="field" style={{ maxWidth: 320 }}>
             <label>Claimed Total (optional reconciliation)</label>
@@ -226,25 +249,24 @@ export default function ToolPage() {
             <div className="field"><label>Owner Team</label><input type="text" value={ownerTeam} onChange={(e) => setOwnerTeam(e.target.value)} /></div>
           </div>
           <div className="field"><label>Summary</label><input type="text" value={summary} onChange={(e) => setSummary(e.target.value)} /></div>
-          <button
-            className="btn btn-primary"
-            onClick={() =>
-              void runAction(() =>
-                apiFetch("/tools/compliance-assist/api/intake", {
-                  method: "POST",
-                  body: JSON.stringify({
-                    project_code: projectCode,
-                    requirement_id: reqId,
-                    control_family: controlFamily,
-                    summary,
-                    owner_team: ownerTeam,
-                  }),
-                })
-              )
-            }
-          >
-            Record Synthetic Intake
-          </button>
+          <div className="row">
+            <button
+              className="btn btn-primary"
+              onClick={() =>
+                void runAction(() =>
+                  apiFetch("/tools/compliance-assist/api/intake", {
+                    method: "POST",
+                    body: JSON.stringify({ project_code: projectCode, requirement_id: reqId, control_family: controlFamily, summary, owner_team: ownerTeam }),
+                  })
+                )
+              }
+            >
+              Record Synthetic Intake
+            </button>
+            <button className="btn" onClick={() => void runAction(() => apiFetch("/tools/compliance-assist/api/matrix"))}>
+              Load Traceability Matrix
+            </button>
+          </div>
         </div>
       )}
 
@@ -255,17 +277,7 @@ export default function ToolPage() {
           </p>
           <div className="row">
             <input type="text" value={question} onChange={(e) => setQuestion(e.target.value)} style={{ maxWidth: 460 }} />
-            <button
-              className="btn btn-primary"
-              onClick={() =>
-                void runAction(() =>
-                  apiFetch("/tools/assistant-ui/api/ask", {
-                    method: "POST",
-                    body: JSON.stringify({ question }),
-                  })
-                )
-              }
-            >
+            <button className="btn btn-primary" onClick={() => void runAction(() => apiFetch("/tools/assistant-ui/api/ask", { method: "POST", body: JSON.stringify({ question }) }))}>
               Ask Grounded Assistant
             </button>
           </div>
@@ -280,18 +292,11 @@ export default function ToolPage() {
               <option value="check_schedule_cycles">check_schedule_cycles</option>
               <option value="compliance_summary">compliance_summary</option>
             </select>
-            <button
-              className="btn btn-primary"
-              onClick={() =>
-                void runAction(() =>
-                  apiFetch("/tools/job-runner/api/run", {
-                    method: "POST",
-                    body: JSON.stringify({ job_name: jobName }),
-                  })
-                )
-              }
-            >
+            <button className="btn btn-primary" onClick={() => void runAction(() => apiFetch("/tools/job-runner/api/run", { method: "POST", body: JSON.stringify({ job_name: jobName }) }))}>
               Run Allowlisted Job
+            </button>
+            <button className="btn" onClick={() => void runAction(() => apiFetch("/tools/job-runner/api/jobs"))}>
+              Refresh Run History
             </button>
           </div>
         </div>
@@ -299,11 +304,9 @@ export default function ToolPage() {
 
       {slug === "ops-reports" && (
         <div className="card">
-          <div className="row">
-            <button className="btn btn-primary" onClick={() => void runAction(() => apiFetch("/tools/ops-reports/api/equipment"))}>
-              Refresh Equipment Telemetry (ewp_reporting_ro)
-            </button>
-          </div>
+          <button className="btn btn-primary" onClick={() => void runAction(() => apiFetch("/tools/ops-reports/api/equipment"))}>
+            Refresh Equipment Telemetry (ewp_reporting_ro)
+          </button>
         </div>
       )}
 
@@ -311,32 +314,92 @@ export default function ToolPage() {
         <div className="card">
           <div className="row">
             <input type="text" value={vmName} onChange={(e) => setVmName(e.target.value)} style={{ maxWidth: 240 }} />
-            <button
-              className="btn btn-primary"
-              onClick={() =>
-                void runAction(() =>
-                  apiFetch("/tools/vm-access-stub/api/request", {
-                    method: "POST",
-                    body: JSON.stringify({ target_vm: vmName }),
-                  })
-                )
-              }
-            >
+            <button className="btn btn-primary" onClick={() => void runAction(() => apiFetch("/tools/vm-access-stub/api/request", { method: "POST", body: JSON.stringify({ target_vm: vmName }) }))}>
               Check Synthetic Entitlement
             </button>
           </div>
         </div>
       )}
 
-      <div className="card">
-        <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
-          <strong>Live Service Response</strong>
-          <span className="badge badge-info">Synthetic</span>
+      {output !== null && (
+        <div className="card">
+          <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
+            <strong>Live Service Output</strong>
+            <div className="row">
+              {typeof out.storage === "string" && <span className="badge badge-ok">{out.storage}</span>}
+              {typeof out.db_role === "string" && <span className="badge badge-ok">{out.db_role}</span>}
+              <span className="badge badge-info">Synthetic</span>
+            </div>
+          </div>
+
+          {slug === "catalog-sample" && Array.isArray(out.items) && (
+            <DataTable rows={asArray(out.items)} columns={["code", "name", "category", "spec", "lead_days"]} />
+          )}
+
+          {slug === "ops-reports" && Array.isArray(out.equipment) && (
+            <DataTable rows={asArray(out.equipment)} columns={["asset_code", "site_name", "area_name", "status", "utilization_pct"]} />
+          )}
+
+          {slug === "compliance-assist" && Array.isArray(out.records) && (
+            <DataTable rows={asArray(out.records)} columns={["intake_id", "project_code", "requirement_id", "control_family", "status", "submitted_by", "receipt_sha256"]} />
+          )}
+
+          {slug === "schedule-hub" && Array.isArray(out.tasks) && (
+            <>
+              <div className="row" style={{ marginBottom: 10 }}>
+                <span className={`badge ${out.has_cycles ? "badge-deny" : "badge-ok"}`}>
+                  {out.has_cycles ? "Cycles Detected" : "No Dependency Cycles"}
+                </span>
+                <span className="badge badge-info">Capacity: {String(out.weekly_capacity_hours ?? 40)} hrs/wk</span>
+              </div>
+              <DataTable rows={asArray(out.tasks)} columns={["id", "title", "owner_team", "week", "hours", "depends_on"]} />
+            </>
+          )}
+
+          {slug === "schedule-hub" && Array.isArray(out.schedules) && (
+            <DataTable rows={asArray(out.schedules)} columns={["schedule_id", "title", "weekly_capacity_hours", "has_cycles", "warning_count", "created_at"]} />
+          )}
+
+          {slug === "cost-estimator" && typeof out.computed_total === "string" && (
+            <div className="row" style={{ marginBottom: 12 }}>
+              <span className="badge badge-info">Subtotal: ${out.subtotal as string}</span>
+              <span className="badge badge-warn">Contingency: ${out.contingency_amount as string}</span>
+              <span className="badge badge-ok">Total: ${out.computed_total}</span>
+              <span className={`badge ${out.reconciled ? "badge-ok" : "badge-deny"}`}>
+                {out.reconciled ? "Reconciled" : `Mismatch (${String(out.reconciliation_delta)})`}
+              </span>
+            </div>
+          )}
+
+          {slug === "cost-estimator" && Array.isArray(out.estimates) && (
+            <DataTable rows={asArray(out.estimates)} columns={["estimate_id", "title", "subtotal", "contingency_pct", "computed_total", "content_sha256"]} />
+          )}
+
+          {slug === "job-runner" && Array.isArray(out.history) && (
+            <DataTable rows={asArray(out.history)} columns={["run_id", "job_name", "status", "executed_by", "executed_at"]} />
+          )}
+
+          {slug === "assistant-ui" && typeof out.answer === "string" && (
+            <div className="alert alert-info">
+              <strong>Grounded Answer ({String(out.mode)}):</strong> {out.answer}
+              {Array.isArray(out.citations) && out.citations.length > 0 && (
+                <ul style={{ margin: "8px 0 0", paddingLeft: 18 }}>
+                  {asArray(out.citations).map((c, idx) => (
+                    <li key={idx}><span className="mono">{String(c.doc_id)}</span> — {String(c.title)}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          <details style={{ marginTop: 12 }}>
+            <summary style={{ cursor: "pointer", fontSize: 12.5, color: "var(--text-muted)" }}>Inspect Raw JSON Payload</summary>
+            <pre className="mono" style={{ background: "var(--surface-alt)", padding: 12, borderRadius: 6, overflowX: "auto", marginTop: 8 }}>
+              {JSON.stringify(output, null, 2)}
+            </pre>
+          </details>
         </div>
-        <pre className="mono" style={{ background: "var(--surface-alt)", padding: 12, borderRadius: 6, overflowX: "auto", margin: 0 }}>
-          {output ? JSON.stringify(output, null, 2) : "Trigger an action above to inspect the live response."}
-        </pre>
-      </div>
+      )}
     </div>
   );
 }
