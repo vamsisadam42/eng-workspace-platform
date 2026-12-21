@@ -3,6 +3,7 @@
 import Link from "next/link";
 import React, { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@/components/AuthProvider";
+import { IconPlus, IconTrash } from "@/components/Icons";
 import { apiFetch, PrivateTask } from "@/lib/api";
 
 export default function TasksPage() {
@@ -32,25 +33,14 @@ export default function TasksPage() {
 
   async function onCreate(e: React.FormEvent) {
     e.preventDefault();
-    setError("");
-    setNotice("");
+    setError(""); setNotice("");
     try {
       await apiFetch("/api/v1/tasks", {
         method: "POST",
-        body: JSON.stringify({
-          title,
-          status,
-          progress_pct: progress,
-          due_date: dueDate || null,
-          private_notes: notes,
-        }),
+        body: JSON.stringify({ title, status, progress_pct: progress, due_date: dueDate || null, private_notes: notes }),
       });
-      setTitle("");
-      setStatus("todo");
-      setProgress(0);
-      setDueDate("");
-      setNotes("");
-      setNotice("Private task created (visible strictly to you via FORCE RLS).");
+      setTitle(""); setStatus("todo"); setProgress(0); setDueDate(""); setNotes("");
+      setNotice("Task added to your private workspace.");
       await loadTasks();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create task.");
@@ -79,112 +69,100 @@ export default function TasksPage() {
     }
   }
 
-  if (loading) return <div className="card">Loading...</div>;
-  if (!user) {
-    return (
-      <div className="card">
-        <p>Please sign in to access your private tasks.</p>
-        <Link href="/login" className="btn btn-primary">Sign in</Link>
-      </div>
-    );
-  }
+  if (loading) return <div className="card">Loading…</div>;
+  if (!user) return <div className="card"><p>Please sign in to view your tasks.</p><Link href="/login" className="btn btn-primary">Sign in</Link></div>;
+
+  const counts = {
+    todo: tasks.filter((t) => t.status === "todo").length,
+    in_progress: tasks.filter((t) => t.status === "in_progress").length,
+    blocked: tasks.filter((t) => t.status === "blocked").length,
+    done: tasks.filter((t) => t.status === "done").length,
+  };
 
   return (
     <div>
       <div className="page-header">
-        <h1>My Tasks (Owner-Only)</h1>
-        <p>Stored under PostgreSQL FORCE RLS. Even platform_admin and peers cannot read or modify your tasks.</p>
+        <div>
+          <h1>My Tasks</h1>
+          <p>Personal engineering tasks visible strictly to you.</p>
+        </div>
       </div>
 
       {error && <div className="alert alert-error">{error}</div>}
       {notice && <div className="alert alert-success">{notice}</div>}
 
-      <div className="card">
-        <h2 style={{ margin: "0 0 12px", fontSize: 16 }}>Create Private Task</h2>
-        <form onSubmit={(e) => void onCreate(e)}>
-          <div className="grid grid-2">
-            <div className="field">
-              <label htmlFor="t-title">Title</label>
-              <input id="t-title" type="text" value={title} onChange={(e) => setTitle(e.target.value)} required />
-            </div>
-            <div className="field">
-              <label htmlFor="t-due">Due Date (optional)</label>
-              <input id="t-due" type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
-            </div>
-          </div>
-          <div className="grid grid-2">
-            <div className="field">
-              <label htmlFor="t-status">Status</label>
-              <select id="t-status" value={status} onChange={(e) => setStatus(e.target.value as PrivateTask["status"])}>
-                <option value="todo">todo</option>
-                <option value="in_progress">in_progress</option>
-                <option value="blocked">blocked</option>
-                <option value="done">done</option>
-              </select>
-            </div>
-            <div className="field">
-              <label htmlFor="t-pct">Progress ({progress}%)</label>
-              <input id="t-pct" type="number" min={0} max={100} value={progress} onChange={(e) => setProgress(Number(e.target.value))} />
-            </div>
-          </div>
-          <div className="field">
-            <label htmlFor="t-notes">Private Notes (never written to audit logs)</label>
-            <textarea id="t-notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
-          </div>
-          <button type="submit" className="btn btn-primary">Add Task</button>
-        </form>
+      <div className="grid grid-4" style={{ marginBottom: 18 }}>
+        <div className="kpi-card"><div className="kpi-label">To Do</div><div className="kpi-value">{counts.todo}</div></div>
+        <div className="kpi-card"><div className="kpi-label">In Progress</div><div className="kpi-value" style={{ color: "var(--primary)" }}>{counts.in_progress}</div></div>
+        <div className="kpi-card"><div className="kpi-label">Blocked</div><div className="kpi-value" style={{ color: "var(--danger)" }}>{counts.blocked}</div></div>
+        <div className="kpi-card"><div className="kpi-label">Completed</div><div className="kpi-value" style={{ color: "var(--success)" }}>{counts.done}</div></div>
       </div>
 
-      <div className="card">
-        <h2 style={{ margin: "0 0 12px", fontSize: 16 }}>Your Tasks ({tasks.length})</h2>
-        {tasks.length === 0 ? (
-          <p style={{ color: "var(--text-muted)" }}>No private tasks yet for {user.username}.</p>
-        ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Title &amp; Private Notes</th>
-                  <th>Status</th>
-                  <th>Progress</th>
-                  <th>Due</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {tasks.map((t) => (
-                  <tr key={t.task_id}>
-                    <td>
-                      <div style={{ fontWeight: 600 }}>{t.title}</div>
-                      {t.private_notes && (
-                        <div style={{ fontSize: 12.5, color: "var(--text-muted)", marginTop: 4 }}>{t.private_notes}</div>
-                      )}
-                    </td>
-                    <td>
-                      <select
-                        value={t.status}
-                        onChange={(e) => void onUpdateStatus(t, e.target.value as PrivateTask["status"])}
-                        style={{ width: 130 }}
-                      >
-                        <option value="todo">todo</option>
-                        <option value="in_progress">in_progress</option>
-                        <option value="blocked">blocked</option>
-                        <option value="done">done</option>
-                      </select>
-                    </td>
-                    <td>{t.progress_pct}%</td>
-                    <td className="mono">{t.due_date || "—"}</td>
-                    <td>
-                      <button className="btn btn-danger btn-sm" onClick={() => void onDelete(t.task_id)}>
-                        Delete
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+      <div className="grid grid-est">
+        <div className="card" style={{ marginBottom: 0 }}>
+          <div className="card-title"><span>Task List</span><span className="badge badge-info">{tasks.length}</span></div>
+          {tasks.length === 0 ? (
+            <p style={{ color: "var(--text-muted)", fontSize: 13, margin: 0 }}>No private tasks yet for your account.</p>
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead><tr><th>Task</th><th>Status</th><th style={{ width: 150 }}>Progress</th><th>Due</th><th style={{ width: 46 }} /></tr></thead>
+                <tbody>
+                  {tasks.map((t) => (
+                    <tr key={t.task_id}>
+                      <td>
+                        <div style={{ fontWeight: 600 }}>{t.title}</div>
+                        {t.private_notes && <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 3 }}>{t.private_notes}</div>}
+                      </td>
+                      <td>
+                        <select value={t.status} onChange={(e) => void onUpdateStatus(t, e.target.value as PrivateTask["status"])} style={{ width: 128 }}>
+                          <option value="todo">To Do</option>
+                          <option value="in_progress">In Progress</option>
+                          <option value="blocked">Blocked</option>
+                          <option value="done">Done</option>
+                        </select>
+                      </td>
+                      <td>
+                        <div className="row" style={{ gap: 8, flexWrap: "nowrap" }}>
+                          <div className="bar-track">
+                            <div className={`bar-fill ${t.progress_pct === 100 ? "bar-ok" : t.status === "blocked" ? "bar-danger" : ""}`} style={{ width: `${t.progress_pct}%` }} />
+                          </div>
+                          <span className="mono" style={{ fontSize: 11.5 }}>{t.progress_pct}%</span>
+                        </div>
+                      </td>
+                      <td className="mono" style={{ whiteSpace: "nowrap" }}>{t.due_date || "—"}</td>
+                      <td>
+                        <button className="btn btn-ghost btn-sm" onClick={() => void onDelete(t.task_id)} aria-label="Delete task"><IconTrash /></button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        <div className="card" style={{ marginBottom: 0 }}>
+          <div className="card-title"><span><IconPlus size={14} /> New Private Task</span></div>
+          <form onSubmit={(e) => void onCreate(e)}>
+            <div className="field"><label htmlFor="t-title">Title</label><input id="t-title" type="text" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Inspect seal alignment" required /></div>
+            <div className="grid grid-2" style={{ gap: 10 }}>
+              <div className="field">
+                <label htmlFor="t-status">Status</label>
+                <select id="t-status" value={status} onChange={(e) => setStatus(e.target.value as PrivateTask["status"])}>
+                  <option value="todo">To Do</option>
+                  <option value="in_progress">In Progress</option>
+                  <option value="blocked">Blocked</option>
+                  <option value="done">Done</option>
+                </select>
+              </div>
+              <div className="field"><label htmlFor="t-pct">Progress (%)</label><input id="t-pct" type="number" min={0} max={100} value={progress} onChange={(e) => setProgress(Number(e.target.value))} /></div>
+            </div>
+            <div className="field"><label htmlFor="t-due">Due Date</label><input id="t-due" type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} /></div>
+            <div className="field"><label htmlFor="t-notes">Private Notes</label><textarea id="t-notes" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Only visible to you…" /></div>
+            <button type="submit" className="btn btn-primary" style={{ width: "100%" }}>Create Task</button>
+          </form>
+        </div>
       </div>
     </div>
   );
