@@ -19,6 +19,8 @@ from tools.domain import (
     fetch_equipment_reports,
     run_allowlisted_job,
 )
+from tools.pptx_builder import build_proposal_pptx
+from tools.proposal_engine import PROPOSAL_TEMPLATES, calculate_proposal, export_proposal_csv_safe
 
 
 class _FakeCursor:
@@ -181,6 +183,46 @@ class DomainToolTests(unittest.TestCase):
         self.assertIn("set_config('app.current_user_id'", calls[0])
         self.assertIn("set_config('app.current_role'", calls[1])
         self.assertIn("FROM work.saved_schedules", calls[2])
+
+    def test_proposal_engine_and_pptx_deck_generation(self) -> None:
+        import io, zipfile
+
+        tpl = dict(PROPOSAL_TEMPLATES["biopharma_cooling"])
+        tpl.update(
+            {
+                "proposal_code": "PROP-TEST-1",
+                "revision": 2,
+                "client_name": "Acme Bio",
+                "project_title": "Cooling Loop Retrofit",
+                "pricing_method": "staff_loading",
+                "contingency_pct": "10",
+                "target_margin_pct": "20",
+                "freight_pct": "4",
+            }
+        )
+        calc = calculate_proposal(tpl)
+        self.assertEqual(calc["pricing_method"], "staff_loading")
+        self.assertGreater(float(calc["sell_price"]), float(calc["direct_cost"]))
+        csv_text = export_proposal_csv_safe(tpl, calc)
+        self.assertIn("FINAL CLIENT SELL PRICE", csv_text)
+
+        # Verify Method 1 (WBS norms) also computes cleanly
+        tpl["pricing_method"] = "wbs_norms"
+        calc2 = calculate_proposal(tpl)
+        self.assertEqual(calc2["pricing_method"], "wbs_norms")
+        self.assertGreater(float(calc2["total_hours"]), 0)
+
+        # Verify real valid 6-slide OpenXML .pptx archive
+        raw_pptx = build_proposal_pptx(tpl, calc)
+        self.assertGreater(len(raw_pptx), 1500)
+        with zipfile.ZipFile(io.BytesIO(raw_pptx), "r") as zf:
+            names = set(zf.namelist())
+            self.assertIn("[Content_Types].xml", names)
+            self.assertIn("ppt/presentation.xml", names)
+            for idx in range(1, 7):
+                self.assertIn(f"ppt/slides/slide{idx}.xml", names)
+            s1 = zf.read("ppt/slides/slide1.xml").decode("utf-8")
+            self.assertIn("PROP-TEST-1", s1)
 
 
 if __name__ == "__main__":

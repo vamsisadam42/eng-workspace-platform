@@ -29,6 +29,14 @@ from tools.domain import (
     query_catalog_sample,
     run_allowlisted_job,
 )
+from tools.pptx_builder import build_proposal_pptx
+from tools.proposal_engine import (
+    DEFAULT_RATE_CARD,
+    PROPOSAL_TEMPLATES,
+    PostgresProposalStore,
+    calculate_proposal,
+    export_proposal_csv_safe,
+)
 
 SESSION_COOKIE_NAME = "ewp_session"
 
@@ -152,6 +160,7 @@ def make_tool_handler(
     pg_compliance = PostgresComplianceStore(rt_cf) if rt_cf else None
     pg_jobs = PostgresJobStore(rt_cf) if rt_cf else None
     pg_estimates = PostgresEstimateStore(rt_cf) if rt_cf else None
+    pg_proposals = PostgresProposalStore(rt_cf) if rt_cf else None
     pg_schedules = PostgresScheduleStore(rt_cf) if rt_cf else None
     job_history: list[dict[str, Any]] = []
     allowed_roles = TOOL_ACL[tool_name]
@@ -184,7 +193,9 @@ def make_tool_handler(
             self.wfile.write(raw)
 
         def _send_text(self, status: int, text: str, content_type: str, filename: str | None = None) -> None:
-            raw = text.encode("utf-8")
+            self._send_bytes(status, text.encode("utf-8"), content_type, filename)
+
+        def _send_bytes(self, status: int, raw: bytes, content_type: str, filename: str | None = None) -> None:
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(raw)))
@@ -316,6 +327,63 @@ def make_tool_handler(
                         return
 
                 elif tool_name == "cost-estimator":
+                    if method == "GET" and path == "/api/templates":
+                        self._send_json(
+                            200,
+                            {
+                                "rate_card": DEFAULT_RATE_CARD,
+                                "templates": list(PROPOSAL_TEMPLATES.values()),
+                                "catalog_items": query_catalog_sample("", ""),
+                            },
+                        )
+                        return
+                    if method == "POST" and path == "/api/calculate-proposal":
+                        body = self._read_json()
+                        self._send_json(200, calculate_proposal(body))
+                        return
+                    if method == "GET" and path == "/api/proposals":
+                        if pg_proposals and user.get("user_id"):
+                            rows = pg_proposals.list_proposals(
+                                actor_user_id=str(user["user_id"]),
+                                actor_role=str(user["platform_role"]),
+                            )
+                            self._send_json(200, {"storage": "postgresql_rls", "proposals": rows})
+                        else:
+                            self._send_json(200, {"storage": "memory", "proposals": []})
+                        return
+                    if method == "POST" and path == "/api/proposals":
+                        body = self._read_json()
+                        calc = calculate_proposal(body)
+                        if pg_proposals and user.get("user_id"):
+                            saved = pg_proposals.save_proposal(
+                                body,
+                                calc,
+                                actor_user_id=str(user["user_id"]),
+                                actor_role=str(user["platform_role"]),
+                            )
+                            self._send_json(201, {"proposal": saved, "calc": calc, "storage": "postgresql_rls"})
+                        else:
+                            self._send_json(503, {"error": "db_unavailable", "detail": "Durable store not configured."})
+                        return
+                    if method == "POST" and path == "/api/export-pptx":
+                        body = self._read_json()
+                        calc = calculate_proposal(body)
+                        pptx_bytes = build_proposal_pptx(body, calc)
+                        code = "".join(c for c in str(body.get("proposal_code", "EWP-PROP")) if c.isalnum() or c in "-_") or "EWP-PROP"
+                        rev = int(body.get("revision") or 1)
+                        self._send_bytes(
+                            200,
+                            pptx_bytes,
+                            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                            f"{code}-Rev{rev}.pptx",
+                        )
+                        return
+                    if method == "POST" and path == "/api/export-proposal-csv":
+                        body = self._read_json()
+                        calc = calculate_proposal(body)
+                        code = "".join(c for c in str(body.get("proposal_code", "EWP-PROP")) if c.isalnum() or c in "-_") or "EWP-PROP"
+                        self._send_text(200, export_proposal_csv_safe(body, calc), "text/csv; charset=utf-8", f"{code}-BoM.csv")
+                        return
                     if method == "GET" and path == "/api/saved":
                         if pg_estimates and user.get("user_id"):
                             rows = pg_estimates.list_estimates(
