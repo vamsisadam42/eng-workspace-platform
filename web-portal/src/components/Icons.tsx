@@ -78,6 +78,7 @@ export function ToolIcon({ slug, size = 16 }: { slug: string; size?: number }) {
     case "assistant-ui": return <IconSpark size={size} />;
     case "job-runner": return <IconBolt size={size} />;
     case "ops-reports": return <IconChart size={size} />;
+    case "timesheet-analytics": return <IconAudit size={size} />;
     case "vm-access-stub": return <IconServer size={size} />;
     default: return <IconCatalog size={size} />;
   }

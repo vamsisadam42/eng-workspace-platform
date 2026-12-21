@@ -18,9 +18,10 @@ import {
 import { useTheme } from "./ThemeProvider";
 
 const TOOL_LINKS = [
-  { slug: "cost-estimator", label: "Cost Estimator", desc: "Bill of Materials decimal calculator & saved snapshots", roles: ["employee", "app_owner", "platform_admin"], pill: "" },
+  { slug: "cost-estimator", label: "Cost Estimator", desc: "Proposal studio, WBS norms, Staff Loading & PPTX export", roles: ["employee", "app_owner", "platform_admin"], pill: "" },
+  { slug: "timesheet-analytics", label: "Timesheets & Utilization", desc: "Replicon CSV import, USA/AUS billed vs overhead trends", roles: ["employee", "app_owner", "platform_admin"], pill: "NEW" },
   { slug: "schedule-hub", label: "Schedule Hub", desc: "Gantt timeline, dependency cycle checks & capacity", roles: ["employee", "app_owner", "platform_admin"], pill: "" },
-  { slug: "compliance-assist", label: "Compliance & QA", desc: "Evidence intake & requirement traceability matrix", roles: ["employee", "app_owner", "platform_admin"], pill: "" },
+  { slug: "compliance-assist", label: "Compliance & Standards", desc: "GMP, GAMP 5, ISA-95 & ISA-88/PackML automation studio", roles: ["employee", "app_owner", "platform_admin"], pill: "" },
   { slug: "ops-reports", label: "Plant Operations", desc: "Site equipment status & utilization telemetry", roles: ["employee", "app_owner", "platform_admin"], pill: "" },
   { slug: "catalog-sample", label: "Parts & Standards", desc: "Standardized engineering components & lead times", roles: ["employee", "app_owner", "platform_admin"], pill: "" },
   { slug: "assistant-ui", label: "Engineering Assistant", desc: "Grounded SOP Q&A with verified citations", roles: ["employee", "app_owner", "platform_admin"], pill: "AI" },

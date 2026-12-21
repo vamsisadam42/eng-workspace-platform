@@ -37,6 +37,16 @@ from tools.standards_engine import (
     generate_who_sop_pack,
     step_packml_state,
 )
+from tools.timesheet_engine import (
+    PostgresTimesheetStore,
+    SAMPLE_TIMESHEET_ROWS,
+    classify_timesheet_row,
+    compute_utilization_analytics,
+    export_utilization_csv_safe,
+    generate_sample_csv,
+    normalize_entry,
+    parse_replicon_csv,
+)
 
 
 class _FakeCursor:
@@ -349,6 +359,70 @@ class DomainToolTests(unittest.TestCase):
         self.assertIn("set_config('app.current_user_id'", calls[0])
         self.assertIn("set_config('app.current_role'", calls[1])
         self.assertIn("FROM compliance.standards_artifacts", calls[2])
+
+    def test_timesheet_engine_replicon_csv_and_rls(self) -> None:
+        # Auto-classification rules
+        self.assertEqual(classify_timesheet_row(project_code="US-BIO-104", project_name="Cooling", task_name="Design", region="USA", billable_flag="yes"), "billable_usa")
+        self.assertEqual(classify_timesheet_row(project_code="AU-PLC-201", project_name="Skid", task_name="FAT", region="AUS", billable_flag="yes"), "billable_aus")
+        self.assertEqual(classify_timesheet_row(project_code="INT-PROP", project_name="Proposals", task_name="RFQ Estimate", region="USA", billable_flag="no"), "overhead_presales")
+        self.assertEqual(classify_timesheet_row(project_code="INT-TRN", project_name="Training", task_name="GAMP 5 Workshop", region="AUS", billable_flag="no"), "overhead_training")
+        self.assertEqual(classify_timesheet_row(project_code="INT-PTO", project_name="Time Off", task_name="Annual Leave", region="AUS", billable_flag="no"), "pto_leave")
+        self.assertEqual(classify_timesheet_row(project_code="INT-ADMIN", project_name="Internal Admin", task_name="Standup", region="USA", billable_flag="no"), "overhead_admin")
+
+        # Sample CSV parsing & in-file deduplication
+        sample_csv = generate_sample_csv()
+        parsed = parse_replicon_csv(sample_csv)
+        self.assertEqual(len(parsed["entries"]), len(SAMPLE_TIMESHEET_ROWS))
+        self.assertEqual(len(parsed["invalid_rows"]), 0)
+
+        # Duplicate row inside same CSV is skipped
+        dup_csv = sample_csv + "\n" + sample_csv.splitlines()[1]
+        parsed_dup = parse_replicon_csv(dup_csv)
+        self.assertEqual(parsed_dup["in_file_duplicates"], 1)
+
+        # Analytics rollup
+        analytics = compute_utilization_analytics(parsed["entries"])
+        self.assertGreater(analytics["kpis"]["billable_usa_hours"], 0)
+        self.assertGreater(analytics["kpis"]["billable_aus_hours"], 0)
+        self.assertGreater(analytics["kpis"]["utilization_pct"], 50.0)
+        self.assertEqual(len(analytics["weekly_trend"]), 3)
+        self.assertEqual(len(analytics["employees"]), 4)
+
+        # Formula injection safe CSV export
+        evil = [normalize_entry({"employee_name": "=CMD|calc", "employee_region": "USA", "week_start": "2026-12-07", "project_code": "US-1", "task_name": "Design", "billable": "yes", "hours": "10", "bill_rate": "100"})]
+        csv_out = export_utilization_csv_safe(evil, compute_utilization_analytics(evil))
+        self.assertIn("'=CMD|calc", csv_out)
+
+        # PostgresTimesheetStore sets FORCE RLS context
+        calls: list[str] = []
+
+        class _RecCur:
+            rowcount = 1
+            def execute(self, sql, _params=None):
+                calls.append(" ".join(sql.split()))
+            def fetchall(self):
+                return []
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+
+        class _RecConn:
+            def cursor(self):
+                return _RecCur()
+            def commit(self):
+                return None
+            def rollback(self):
+                return None
+            def close(self):
+                return None
+
+        PostgresTimesheetStore(lambda: _RecConn()).list_entries(
+            actor_user_id="11111111-1111-4111-8111-1111111111a1", actor_role="employee"
+        )
+        self.assertIn("set_config('app.current_user_id'", calls[0])
+        self.assertIn("set_config('app.current_role'", calls[1])
+        self.assertIn("FROM work.timesheet_entries", calls[2])
 
 
 if __name__ == "__main__":

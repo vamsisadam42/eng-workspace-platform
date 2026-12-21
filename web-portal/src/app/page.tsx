@@ -18,9 +18,14 @@ const APP_DETAILS: Record<string, { title: string; subtitle: string; meta: strin
     meta: "ewp-schedule-hub · PostgreSQL 16 FORCE RLS",
   },
   "compliance-assist": {
-    title: "Compliance & QA",
-    subtitle: "Durable requirement evidence intake with SHA-256 receipts and control family traceability matrix.",
+    title: "Compliance & Standards Studio",
+    subtitle: "GMP (FDA 503B & WHO), GAMP 5/CSA, ISA-95 ERP-MES, and ISA-88/PackML automation & export pack.",
     meta: "ewp-compliance-assist · PostgreSQL 16 FORCE RLS",
+  },
+  "timesheet-analytics": {
+    title: "Timesheet & Utilization Analytics",
+    subtitle: "Executive utilization trends (USA & AUS-billed), project/task overhead classification, and incremental Replicon CSV imports.",
+    meta: "ewp-timesheet-analytics · PostgreSQL 16 FORCE RLS",
   },
   "ops-reports": {
     title: "Plant Operations",
@@ -111,7 +116,7 @@ export default function HomePage() {
       <section className="hero-banner">
         <div>
           <h2>Welcome back, {firstName}</h2>
-          <p>All 9 engineering services are running isolated. Press <span className="mono" style={{ background: "rgba(255,255,255,0.12)", padding: "1px 6px", borderRadius: 4 }}>Ctrl K</span> anytime to jump between apps.</p>
+          <p>All {activeCount + stubCount} engineering applications are running isolated. Press <span className="mono" style={{ background: "rgba(255,255,255,0.12)", padding: "1px 6px", borderRadius: 4 }}>Ctrl K</span> anytime to jump between apps.</p>
         </div>
         <div className="row">
           <Link href="/tasks" className="btn-hero-light"><IconPlus size={14} /> New Task</Link>

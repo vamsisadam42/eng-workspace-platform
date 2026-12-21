@@ -127,6 +127,20 @@
       "allowed_roles": ["app_owner", "platform_admin"],
       "status": "stub",
       "description": "Entitlement policy stub for synthetic engineering VM lab requests."
+    },
+    {
+      "app_slug": "timesheet-analytics",
+      "display_name": "Timesheet & Utilization",
+      "category": "Engineering Tools",
+      "route_prefix": "/tools/timesheet-analytics",
+      "internal_host": "timesheet-analytics",
+      "internal_port": 8010,
+      "gateway_exposed": true,
+      "owner_team": "project-controls",
+      "version": "3.2.0",
+      "allowed_roles": ["employee", "app_owner", "platform_admin"],
+      "status": "active",
+      "description": "Incremental Replicon CSV import, USA & AUS billed vs overhead classification, and utilization trends."
     }
   ]
 }

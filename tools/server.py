@@ -57,6 +57,16 @@ from tools.standards_engine import (
     generate_who_sop_pack,
     step_packml_state,
 )
+from tools.timesheet_engine import (
+    CATEGORY_LABELS,
+    PostgresTimesheetStore,
+    SAMPLE_TIMESHEET_ROWS,
+    compute_utilization_analytics,
+    export_utilization_csv_safe,
+    generate_sample_csv,
+    normalize_entry,
+    parse_replicon_csv,
+)
 
 SESSION_COOKIE_NAME = "ewp_session"
 
@@ -70,6 +80,7 @@ TOOL_ACL: dict[str, set[str]] = {
     "job-runner": {"app_owner", "platform_admin"},
     "ops-reports": {"employee", "app_owner", "platform_admin"},
     "vm-access-stub": {"app_owner", "platform_admin"},
+    "timesheet-analytics": {"employee", "app_owner", "platform_admin"},
 }
 
 
@@ -183,6 +194,7 @@ def make_tool_handler(
     pg_proposals = PostgresProposalStore(rt_cf) if rt_cf else None
     pg_schedules = PostgresScheduleStore(rt_cf) if rt_cf else None
     pg_artifacts = PostgresStandardsArtifactStore(rt_cf) if rt_cf else None
+    pg_timesheets = PostgresTimesheetStore(rt_cf) if rt_cf else None
     job_history: list[dict[str, Any]] = []
     allowed_roles = TOOL_ACL[tool_name]
     do_verify = verify_fn or (lambda tok: verify_session_remote(core_verify_url, internal_key, tok))
@@ -627,6 +639,106 @@ def make_tool_handler(
                         vm = str(body.get("target_vm", "ewp-lab-01"))
                         res = evaluate_vm_entitlement(role=user["platform_role"], target_vm=vm)
                         self._send_json(200 if res["entitled"] else 403, res)
+                        return
+
+                elif tool_name == "timesheet-analytics":
+                    if method == "GET" and path == "/api/sample-csv":
+                        self._send_text(200, generate_sample_csv(), "text/csv; charset=utf-8", "replicon-sample-synthetic.csv")
+                        return
+                    if method == "GET" and path == "/api/sample":
+                        norm_rows = [normalize_entry(r, source_file="replicon-sample-synthetic.csv") for r in SAMPLE_TIMESHEET_ROWS]
+                        analytics = compute_utilization_analytics(norm_rows)
+                        self._send_json(200, {"entries": norm_rows, "analytics": analytics, "csv_text": generate_sample_csv(), "category_labels": CATEGORY_LABELS})
+                        return
+                    if method == "GET" and path == "/api/analytics":
+                        region = qs.get("region", [""])[0]
+                        week = qs.get("week_start", [""])[0]
+                        target = float(qs.get("target_pct", ["78"])[0] or "78")
+                        if pg_timesheets and user.get("user_id"):
+                            rows = pg_timesheets.list_entries(
+                                actor_user_id=str(user["user_id"]),
+                                actor_role=str(user["platform_role"]),
+                            )
+                            storage = "postgresql_rls"
+                        else:
+                            rows = []
+                            storage = "memory"
+                        analytics = compute_utilization_analytics(rows, region_filter=region, week_filter=week, target_pct=target)
+                        self._send_json(200, {"storage": storage, "entries": rows, "analytics": analytics, "category_labels": CATEGORY_LABELS})
+                        return
+                    if method == "POST" and path == "/api/import-csv":
+                        body = self._read_json()
+                        csv_text = str(body.get("csv_text", ""))
+                        default_region = str(body.get("default_region", "USA"))
+                        source_file = str(body.get("source_file", "replicon-import.csv"))
+                        parsed = parse_replicon_csv(csv_text, default_region=default_region, source_file=source_file)
+                        if pg_timesheets and user.get("user_id"):
+                            counts = pg_timesheets.import_entries(
+                                parsed["entries"],
+                                actor_user_id=str(user["user_id"]),
+                                actor_role=str(user["platform_role"]),
+                            )
+                            rows = pg_timesheets.list_entries(
+                                actor_user_id=str(user["user_id"]),
+                                actor_role=str(user["platform_role"]),
+                            )
+                            storage = "postgresql_rls"
+                        else:
+                            counts = {"inserted": 0, "skipped_duplicates": 0}
+                            rows = parsed["entries"]
+                            storage = "memory"
+                        analytics = compute_utilization_analytics(rows)
+                        self._send_json(
+                            201,
+                            {
+                                "storage": storage,
+                                "inserted": counts["inserted"],
+                                "skipped_duplicates": counts["skipped_duplicates"] + parsed["in_file_duplicates"],
+                                "invalid_rows": parsed["invalid_rows"],
+                                "analytics": analytics,
+                                "entries": rows,
+                            },
+                        )
+                        return
+                    if method == "POST" and path == "/api/import-sample":
+                        norm_rows = [normalize_entry(r, source_file="replicon-sample-synthetic.csv") for r in SAMPLE_TIMESHEET_ROWS]
+                        if pg_timesheets and user.get("user_id"):
+                            counts = pg_timesheets.import_entries(
+                                norm_rows,
+                                actor_user_id=str(user["user_id"]),
+                                actor_role=str(user["platform_role"]),
+                            )
+                            rows = pg_timesheets.list_entries(
+                                actor_user_id=str(user["user_id"]),
+                                actor_role=str(user["platform_role"]),
+                            )
+                            self._send_json(201, {"storage": "postgresql_rls", **counts, "entries": rows, "analytics": compute_utilization_analytics(rows)})
+                        else:
+                            self._send_json(503, {"error": "db_unavailable", "detail": "Durable store not configured."})
+                        return
+                    if method == "POST" and path == "/api/export-csv":
+                        body = self._read_json()
+                        region = str(body.get("region", ""))
+                        week = str(body.get("week_start", ""))
+                        if pg_timesheets and user.get("user_id"):
+                            rows = pg_timesheets.list_entries(
+                                actor_user_id=str(user["user_id"]),
+                                actor_role=str(user["platform_role"]),
+                            )
+                        else:
+                            rows = [normalize_entry(r, source_file="replicon-sample-synthetic.csv") for r in SAMPLE_TIMESHEET_ROWS]
+                        analytics = compute_utilization_analytics(rows, region_filter=region, week_filter=week)
+                        self._send_text(200, export_utilization_csv_safe(rows, analytics), "text/csv; charset=utf-8", "EWP-Utilization-Report.csv")
+                        return
+                    if method == "POST" and path == "/api/clear":
+                        if pg_timesheets and user.get("user_id"):
+                            deleted = pg_timesheets.clear_entries(
+                                actor_user_id=str(user["user_id"]),
+                                actor_role=str(user["platform_role"]),
+                            )
+                            self._send_json(200, {"deleted": deleted, "analytics": compute_utilization_analytics([])})
+                        else:
+                            self._send_json(503, {"error": "db_unavailable", "detail": "Durable store not configured."})
                         return
 
                 self._send_json(404, {"error": "not_found", "detail": "Tool endpoint not found."})

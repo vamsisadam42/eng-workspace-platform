@@ -14,6 +14,7 @@ import {
   VmAccessView,
 } from "@/components/tools/OtherToolViews";
 import { ScheduleHubView } from "@/components/tools/ScheduleHubView";
+import { TimesheetAnalyticsView } from "@/components/tools/TimesheetAnalyticsView";
 
 export default function ToolPage() {
   const params = useParams<{ slug: string }>();
@@ -43,6 +44,8 @@ export default function ToolPage() {
       return <CatalogSampleView />;
     case "compliance-assist":
       return <ComplianceStudioView />;
+    case "timesheet-analytics":
+      return <TimesheetAnalyticsView />;
     case "job-runner":
       return <JobRunnerView />;
     case "vm-access-stub":
