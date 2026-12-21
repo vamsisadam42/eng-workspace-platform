@@ -1,0 +1,119 @@
+name: EWP CI & Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_OWNER: vamsisadam42
+
+jobs:
+  checks-and-tests:
+    name: Static Checks & Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run isolation, secret scan, manifest & unit tests
+        run: |
+          chmod +x checks/run_checks.sh platform/backup/*.sh platform/scripts/*.sh
+          ./checks/run_checks.sh
+
+  postgres-rls-verify:
+    name: PostgreSQL 16 Migrations & FORCE RLS
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: ewp_db
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_ephemeral_pg_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ewp_db"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install psql client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: Apply roles, migrations 0001..0004, and verify_rls.sql
+        env:
+          PGPASSWORD: ci_ephemeral_pg_password
+        run: |
+          export PGADMIN_URI="postgresql://postgres@127.0.0.1:5432/ewp_db?sslmode=disable"
+          chmod +x platform/scripts/init_remote_db.sh
+          ./platform/scripts/init_remote_db.sh
+
+  build-and-publish:
+    name: Build, Scan & Publish Images (GHCR)
+    needs: [checks-and-tests, postgres-rls-verify]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ewp-core-api
+            dockerfile: core-api/Dockerfile
+            build_args: ""
+          - name: ewp-web-portal
+            dockerfile: web-portal/Dockerfile
+            build_args: ""
+          - name: ewp-tool-stdlib
+            dockerfile: tools/Dockerfile
+            build_args: "INSTALL_PSYCOPG=0"
+          - name: ewp-tool-ops-reports
+            dockerfile: tools/Dockerfile
+            build_args: "INSTALL_PSYCOPG=1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Compute image tag
+        id: meta
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME#v}"
+          else
+            TAG="sha-${GITHUB_SHA::7}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+      - name: Build image locally for scan
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          build-args: ${{ matrix.build_args }}
+          load: true
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_OWNER }}/${{ matrix.name }}:${{ steps.meta.outputs.tag }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Trivy vulnerability scan (HIGH/CRITICAL)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_OWNER }}/${{ matrix.name }}:${{ steps.meta.outputs.tag }}
+          severity: HIGH,CRITICAL
+          exit-code: "0"
+          ignore-unfixed: true
+      - name: Login to GHCR (main or tag pushes only)
+        if: github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push image to GHCR
+        if: github.event_name == 'push'
+        run: docker push "${{ env.REGISTRY }}/${{ env.IMAGE_OWNER }}/${{ matrix.name }}:${{ steps.meta.outputs.tag }}"

@@ -1,0 +1,170 @@
+name: ewp-tools
+
+networks:
+  ewp_tools_internal:
+    driver: bridge
+    internal: true
+  ewp_tools_vlan:
+    driver: bridge
+
+x-tool-security: &tool-security
+  restart: unless-stopped
+  user: "10001:10001"
+  read_only: true
+  tmpfs:
+    - /tmp:noexec,nosuid,size=16m
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  catalog-sample:
+    image: ${EWP_TOOL_STDLIB_IMAGE:-ghcr.io/vamsisadam42/ewp-tool-stdlib:1.0.0}
+    <<: *tool-security
+    environment:
+      TOOL_NAME: catalog-sample
+      TOOL_PORT: "8001"
+      EWP_INTERNAL_API_KEY: ${EWP_INTERNAL_API_KEY}
+      EWP_CORE_VERIFY_URL: ${EWP_CORE_VERIFY_URL}
+    ports: ["${EWP_TOOLS_BIND_IP:-0.0.0.0}:8001:8001"]
+    networks: [ewp_tools_vlan]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8001/health',timeout=2).status==200 else 1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  schedule-hub:
+    image: ${EWP_TOOL_STDLIB_IMAGE:-ghcr.io/vamsisadam42/ewp-tool-stdlib:1.0.0}
+    <<: *tool-security
+    environment:
+      TOOL_NAME: schedule-hub
+      TOOL_PORT: "8002"
+      EWP_INTERNAL_API_KEY: ${EWP_INTERNAL_API_KEY}
+      EWP_CORE_VERIFY_URL: ${EWP_CORE_VERIFY_URL}
+    ports: ["${EWP_TOOLS_BIND_IP:-0.0.0.0}:8002:8002"]
+    networks: [ewp_tools_vlan]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8002/health',timeout=2).status==200 else 1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  cost-estimator:
+    image: ${EWP_TOOL_STDLIB_IMAGE:-ghcr.io/vamsisadam42/ewp-tool-stdlib:1.0.0}
+    <<: *tool-security
+    environment:
+      TOOL_NAME: cost-estimator
+      TOOL_PORT: "8003"
+      EWP_INTERNAL_API_KEY: ${EWP_INTERNAL_API_KEY}
+      EWP_CORE_VERIFY_URL: ${EWP_CORE_VERIFY_URL}
+    ports: ["${EWP_TOOLS_BIND_IP:-0.0.0.0}:8003:8003"]
+    networks: [ewp_tools_vlan]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8003/health',timeout=2).status==200 else 1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  compliance-assist:
+    image: ${EWP_TOOL_PG_IMAGE:-ghcr.io/vamsisadam42/ewp-tool-ops-reports:1.0.0}
+    <<: *tool-security
+    environment:
+      TOOL_NAME: compliance-assist
+      TOOL_PORT: "8004"
+      EWP_INTERNAL_API_KEY: ${EWP_INTERNAL_API_KEY}
+      EWP_CORE_VERIFY_URL: ${EWP_CORE_VERIFY_URL}
+      EWP_RUNTIME_DSN: ${EWP_DB_RUNTIME_DSN}
+    ports: ["${EWP_TOOLS_BIND_IP:-0.0.0.0}:8004:8004"]
+    networks: [ewp_tools_vlan]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8004/health',timeout=2).status==200 else 1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  # Private service: internal Docker network ONLY, NO published host port, NO edge route
+  knowledge-search:
+    image: ${EWP_TOOL_STDLIB_IMAGE:-ghcr.io/vamsisadam42/ewp-tool-stdlib:1.0.0}
+    <<: *tool-security
+    environment:
+      TOOL_NAME: knowledge-search
+      TOOL_PORT: "8005"
+      EWP_INTERNAL_API_KEY: ${EWP_INTERNAL_API_KEY}
+      EWP_CORE_VERIFY_URL: ${EWP_CORE_VERIFY_URL}
+    networks: [ewp_tools_internal]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8005/health',timeout=2).status==200 else 1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  assistant-ui:
+    image: ${EWP_TOOL_STDLIB_IMAGE:-ghcr.io/vamsisadam42/ewp-tool-stdlib:1.0.0}
+    <<: *tool-security
+    environment:
+      TOOL_NAME: assistant-ui
+      TOOL_PORT: "8006"
+      EWP_INTERNAL_API_KEY: ${EWP_INTERNAL_API_KEY}
+      EWP_CORE_VERIFY_URL: ${EWP_CORE_VERIFY_URL}
+      EWP_KNOWLEDGE_SEARCH_URL: http://knowledge-search:8005
+    ports: ["${EWP_TOOLS_BIND_IP:-0.0.0.0}:8006:8006"]
+    networks: [ewp_tools_vlan, ewp_tools_internal]
+    depends_on:
+      knowledge-search: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8006/health',timeout=2).status==200 else 1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  job-runner:
+    image: ${EWP_TOOL_PG_IMAGE:-ghcr.io/vamsisadam42/ewp-tool-ops-reports:1.0.0}
+    <<: *tool-security
+    environment:
+      TOOL_NAME: job-runner
+      TOOL_PORT: "8007"
+      EWP_INTERNAL_API_KEY: ${EWP_INTERNAL_API_KEY}
+      EWP_CORE_VERIFY_URL: ${EWP_CORE_VERIFY_URL}
+      EWP_RUNTIME_DSN: ${EWP_DB_RUNTIME_DSN}
+    ports: ["${EWP_TOOLS_BIND_IP:-0.0.0.0}:8007:8007"]
+    networks: [ewp_tools_vlan]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8007/health',timeout=2).status==200 else 1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  ops-reports:
+    image: ${EWP_TOOL_PG_IMAGE:-ghcr.io/vamsisadam42/ewp-tool-ops-reports:1.0.0}
+    <<: *tool-security
+    environment:
+      TOOL_NAME: ops-reports
+      TOOL_PORT: "8008"
+      EWP_INTERNAL_API_KEY: ${EWP_INTERNAL_API_KEY}
+      EWP_CORE_VERIFY_URL: ${EWP_CORE_VERIFY_URL}
+      EWP_REPORTING_DSN: ${EWP_DB_REPORTING_RO_DSN}
+    ports: ["${EWP_TOOLS_BIND_IP:-0.0.0.0}:8008:8008"]
+    networks: [ewp_tools_vlan]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8008/health',timeout=2).status==200 else 1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  vm-access-stub:
+    image: ${EWP_TOOL_STDLIB_IMAGE:-ghcr.io/vamsisadam42/ewp-tool-stdlib:1.0.0}
+    <<: *tool-security
+    environment:
+      TOOL_NAME: vm-access-stub
+      TOOL_PORT: "8009"
+      EWP_INTERNAL_API_KEY: ${EWP_INTERNAL_API_KEY}
+      EWP_CORE_VERIFY_URL: ${EWP_CORE_VERIFY_URL}
+    ports: ["${EWP_TOOLS_BIND_IP:-0.0.0.0}:8009:8009"]
+    networks: [ewp_tools_vlan]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8009/health',timeout=2).status==200 else 1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5

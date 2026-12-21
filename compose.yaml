@@ -1,0 +1,305 @@
+name: ewp-local
+
+networks:
+  ewp_data:
+    driver: bridge
+    internal: true
+  ewp_internal:
+    driver: bridge
+    internal: true
+  ewp_edge:
+    driver: bridge
+
+volumes:
+  ewp_pg_data:
+
+x-tool-security: &tool-security
+  restart: unless-stopped
+  user: "10001:10001"
+  read_only: true
+  tmpfs:
+    - /tmp:noexec,nosuid,size=16m
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${EWP_DB_NAME}
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${EWP_DB_ADMIN_PASSWORD}
+    volumes:
+      - ewp_pg_data:/var/lib/postgresql/data
+      - ./db/init/00_roles.sql:/docker-entrypoint-initdb.d/00_roles.sql:ro
+    networks: [ewp_data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d ${EWP_DB_NAME}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  core-api:
+    build:
+      context: .
+      dockerfile: core-api/Dockerfile
+    image: ewp-core-api:1.0.0
+    <<: *tool-security
+    environment:
+      EWP_DB_HOST: postgres
+      EWP_DB_PORT: "5432"
+      EWP_DB_NAME: ${EWP_DB_NAME}
+      EWP_DB_USER: ewp_runtime
+      EWP_DB_RUNTIME_PASSWORD: ${EWP_DB_RUNTIME_PASSWORD}
+      EWP_INTERNAL_API_KEY: ${EWP_INTERNAL_API_KEY}
+      EWP_SESSION_SECRET: ${EWP_SESSION_SECRET}
+      EWP_ALLOWED_ORIGINS: ${EWP_ALLOWED_ORIGINS}
+      EWP_ALLOWED_HOSTS: ${EWP_ALLOWED_HOSTS}
+      EWP_COOKIE_SECURE: ${EWP_COOKIE_SECURE}
+      EWP_MANIFEST_PATH: /app/platform/manifests/apps.json
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [ewp_data, ewp_internal]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health',timeout=2).status==200 else 1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  web-portal:
+    build:
+      context: .
+      dockerfile: web-portal/Dockerfile
+    image: ewp-web-portal:1.0.0
+    restart: unless-stopped
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,size=32m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks: [ewp_internal]
+    depends_on:
+      core-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/login >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+
+  catalog-sample:
+    build:
+      context: .
+      dockerfile: tools/Dockerfile
+      args: { INSTALL_PSYCOPG: "0" }
+    image: ewp-tool-stdlib:1.0.0
+    <<: *tool-security
+    environment:
+      TOOL_NAME: catalog-sample
+      TOOL_PORT: "8001"
+      EWP_INTERNAL_API_KEY: ${EWP_INTERNAL_API_KEY}
+      EWP_CORE_VERIFY_URL: http://core-api:8000/internal/verify
+    networks: [ewp_internal]
+    depends_on: { core-api: { condition: service_healthy } }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8001/health',timeout=2).status==200 else 1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  schedule-hub:
+    image: ewp-tool-stdlib:1.0.0
+    <<: *tool-security
+    environment:
+      TOOL_NAME: schedule-hub
+      TOOL_PORT: "8002"
+      EWP_INTERNAL_API_KEY: ${EWP_INTERNAL_API_KEY}
+      EWP_CORE_VERIFY_URL: http://core-api:8000/internal/verify
+    networks: [ewp_internal]
+    depends_on: { catalog-sample: { condition: service_started }, core-api: { condition: service_healthy } }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8002/health',timeout=2).status==200 else 1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  cost-estimator:
+    image: ewp-tool-stdlib:1.0.0
+    <<: *tool-security
+    environment:
+      TOOL_NAME: cost-estimator
+      TOOL_PORT: "8003"
+      EWP_INTERNAL_API_KEY: ${EWP_INTERNAL_API_KEY}
+      EWP_CORE_VERIFY_URL: http://core-api:8000/internal/verify
+    networks: [ewp_internal]
+    depends_on: { catalog-sample: { condition: service_started }, core-api: { condition: service_healthy } }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8003/health',timeout=2).status==200 else 1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  compliance-assist:
+    image: ewp-tool-ops-reports:1.0.0
+    <<: *tool-security
+    environment:
+      TOOL_NAME: compliance-assist
+      TOOL_PORT: "8004"
+      EWP_INTERNAL_API_KEY: ${EWP_INTERNAL_API_KEY}
+      EWP_CORE_VERIFY_URL: http://core-api:8000/internal/verify
+      EWP_DB_HOST: postgres
+      EWP_DB_PORT: "5432"
+      EWP_DB_NAME: ${EWP_DB_NAME}
+      EWP_DB_RUNTIME_PASSWORD: ${EWP_DB_RUNTIME_PASSWORD}
+    networks: [ewp_data, ewp_internal]
+    depends_on:
+      postgres: { condition: service_healthy }
+      ops-reports: { condition: service_started }
+      core-api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8004/health',timeout=2).status==200 else 1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  knowledge-search:
+    image: ewp-tool-stdlib:1.0.0
+    <<: *tool-security
+    environment:
+      TOOL_NAME: knowledge-search
+      TOOL_PORT: "8005"
+      EWP_INTERNAL_API_KEY: ${EWP_INTERNAL_API_KEY}
+      EWP_CORE_VERIFY_URL: http://core-api:8000/internal/verify
+    networks: [ewp_internal]
+    depends_on: { catalog-sample: { condition: service_started }, core-api: { condition: service_healthy } }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8005/health',timeout=2).status==200 else 1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  assistant-ui:
+    image: ewp-tool-stdlib:1.0.0
+    <<: *tool-security
+    environment:
+      TOOL_NAME: assistant-ui
+      TOOL_PORT: "8006"
+      EWP_INTERNAL_API_KEY: ${EWP_INTERNAL_API_KEY}
+      EWP_CORE_VERIFY_URL: http://core-api:8000/internal/verify
+      EWP_KNOWLEDGE_SEARCH_URL: http://knowledge-search:8005
+    networks: [ewp_internal]
+    depends_on:
+      catalog-sample: { condition: service_started }
+      core-api: { condition: service_healthy }
+      knowledge-search: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8006/health',timeout=2).status==200 else 1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  job-runner:
+    image: ewp-tool-ops-reports:1.0.0
+    <<: *tool-security
+    environment:
+      TOOL_NAME: job-runner
+      TOOL_PORT: "8007"
+      EWP_INTERNAL_API_KEY: ${EWP_INTERNAL_API_KEY}
+      EWP_CORE_VERIFY_URL: http://core-api:8000/internal/verify
+      EWP_DB_HOST: postgres
+      EWP_DB_PORT: "5432"
+      EWP_DB_NAME: ${EWP_DB_NAME}
+      EWP_DB_RUNTIME_PASSWORD: ${EWP_DB_RUNTIME_PASSWORD}
+    networks: [ewp_data, ewp_internal]
+    depends_on:
+      postgres: { condition: service_healthy }
+      ops-reports: { condition: service_started }
+      core-api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8007/health',timeout=2).status==200 else 1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  ops-reports:
+    build:
+      context: .
+      dockerfile: tools/Dockerfile
+      args: { INSTALL_PSYCOPG: "1" }
+    image: ewp-tool-ops-reports:1.0.0
+    <<: *tool-security
+    environment:
+      TOOL_NAME: ops-reports
+      TOOL_PORT: "8008"
+      EWP_INTERNAL_API_KEY: ${EWP_INTERNAL_API_KEY}
+      EWP_CORE_VERIFY_URL: http://core-api:8000/internal/verify
+      EWP_DB_HOST: postgres
+      EWP_DB_PORT: "5432"
+      EWP_DB_NAME: ${EWP_DB_NAME}
+      EWP_DB_REPORTING_RO_PASSWORD: ${EWP_DB_REPORTING_RO_PASSWORD}
+    networks: [ewp_data, ewp_internal]
+    depends_on:
+      postgres: { condition: service_healthy }
+      core-api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8008/health',timeout=2).status==200 else 1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  vm-access-stub:
+    image: ewp-tool-stdlib:1.0.0
+    <<: *tool-security
+    environment:
+      TOOL_NAME: vm-access-stub
+      TOOL_PORT: "8009"
+      EWP_INTERNAL_API_KEY: ${EWP_INTERNAL_API_KEY}
+      EWP_CORE_VERIFY_URL: http://core-api:8000/internal/verify
+    networks: [ewp_internal]
+    depends_on: { catalog-sample: { condition: service_started }, core-api: { condition: service_healthy } }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8009/health',timeout=2).status==200 else 1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  gateway:
+    image: nginxinc/nginx-unprivileged:1.27-alpine
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,size=16m
+      - /var/cache/nginx:noexec,nosuid,size=16m
+      - /var/run:noexec,nosuid,size=4m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:19080:8080"
+    volumes:
+      - ./platform/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    networks: [ewp_edge, ewp_internal]
+    depends_on:
+      core-api: { condition: service_healthy }
+      web-portal: { condition: service_healthy }
+      catalog-sample: { condition: service_healthy }
+      schedule-hub: { condition: service_healthy }
+      cost-estimator: { condition: service_healthy }
+      compliance-assist: { condition: service_healthy }
+      assistant-ui: { condition: service_healthy }
+      job-runner: { condition: service_healthy }
+      ops-reports: { condition: service_healthy }
+      vm-access-stub: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5

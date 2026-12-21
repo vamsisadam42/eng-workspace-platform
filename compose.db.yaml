@@ -1,0 +1,22 @@
+name: ewp-local
+networks:
+  ewp_data: { driver: bridge, internal: true }
+volumes:
+  ewp_pg_data:
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${EWP_DB_NAME}
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${EWP_DB_ADMIN_PASSWORD}
+    volumes:
+      - ewp_pg_data:/var/lib/postgresql/data
+      - ./db/init/00_roles.sql:/docker-entrypoint-initdb.d/00_roles.sql:ro
+    networks: [ewp_data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d ${EWP_DB_NAME}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10

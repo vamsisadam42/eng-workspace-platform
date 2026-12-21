@@ -1,0 +1,56 @@
+name: ewp-ops
+
+networks:
+  ewp_ops_net:
+    driver: bridge
+
+volumes:
+  ewp_prom_data:
+  ewp_grafana_data:
+  ewp_loki_data:
+
+services:
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    restart: unless-stopped
+    read_only: true
+    tmpfs: ["/tmp:noexec,nosuid,size=16m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=30d"
+    volumes:
+      - ./platform/ops/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ewp_prom_data:/prometheus
+    ports:
+      - "${EWP_OPS_BIND_IP:-127.0.0.1}:9090:9090"
+    networks: [ewp_ops_net]
+
+  loki:
+    image: grafana/loki:3.2.1
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ewp_loki_data:/loki
+    ports:
+      - "${EWP_OPS_BIND_IP:-127.0.0.1}:3100:3100"
+    networks: [ewp_ops_net]
+
+  grafana:
+    image: grafana/grafana:11.3.1
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GF_SECURITY_ADMIN_USER:-ewp_ops_admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GF_SECURITY_ADMIN_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ewp_grafana_data:/var/lib/grafana
+    ports:
+      - "${EWP_OPS_BIND_IP:-127.0.0.1}:3001:3000"
+    networks: [ewp_ops_net]
+    depends_on: [prometheus, loki]

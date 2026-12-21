@@ -1,0 +1,27 @@
+# Append/merge into /etc/postgresql/16/main/postgresql.conf on VM-4 (Dedicated DB VM)
+listen_addresses = 'localhost,10.20.20.40'
+port = 5432
+password_encryption = scram-sha-256
+
+# Mandatory TLS
+ssl = on
+ssl_cert_file = '/etc/postgresql/certs/db.crt'
+ssl_key_file  = '/etc/postgresql/certs/db.key'
+ssl_ca_file   = '/etc/postgresql/certs/ca.crt'
+ssl_min_protocol_version = 'TLSv1.3'
+
+# Connection sizing (keep moderate; front with PgBouncer transaction pool)
+max_connections = 120
+shared_buffers = 2GB
+work_mem = 16MB
+maintenance_work_mem = 256MB
+wal_level = replica
+archive_mode = on
+archive_command = 'test ! -f /var/lib/postgresql/wal_archive/%f && cp %p /var/lib/postgresql/wal_archive/%f'
+
+# Audit / observability hygiene (never log passwords or private query values)
+log_connections = on
+log_disconnections = on
+log_min_duration_statement = 500ms
+log_line_prefix = '%m [%p] %u@%d %h '
+log_statement = 'ddl'

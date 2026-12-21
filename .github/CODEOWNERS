@@ -1,0 +1,9 @@
+# Corporate CODEOWNERS template (update with team handles as org grows)
+*                       @vamsisadam42
+/db/migrations/         @vamsisadam42
+/core-api/              @vamsisadam42
+/web-portal/            @vamsisadam42
+/tools/                 @vamsisadam42
+/platform/nginx/        @vamsisadam42
+/platform/db/           @vamsisadam42
+/.github/               @vamsisadam42

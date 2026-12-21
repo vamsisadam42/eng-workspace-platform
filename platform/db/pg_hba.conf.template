@@ -1,0 +1,20 @@
+# Hardened pg_hba.conf template for VM-4 (Dedicated PostgreSQL 16 DB VM)
+# Replace 10.20.10.20/32 (VM-2 App), 10.20.10.30/32 (VM-3 Tools), 10.20.30.50/32 (VM-5 Ops/CI).
+# TYPE   DATABASE  USER               ADDRESS           METHOD
+local    all       postgres                             peer
+local    all       all                                  scram-sha-256
+
+# Reject ALL non-TLS remote connections
+hostnossl all      all                0.0.0.0/0         reject
+hostnossl all      all                ::/0              reject
+
+# Least-privilege TLS connections only
+hostssl  ewp_db    ewp_runtime        10.20.10.20/32    scram-sha-256
+hostssl  ewp_db    ewp_runtime        10.20.10.30/32    scram-sha-256
+hostssl  ewp_db    ewp_reporting_ro   10.20.10.30/32    scram-sha-256
+hostssl  ewp_db    ewp_migrator       10.20.30.50/32    scram-sha-256
+hostssl  ewp_db    ewp_runtime        127.0.0.1/32      scram-sha-256
+hostssl  ewp_db    ewp_reporting_ro   127.0.0.1/32      scram-sha-256
+
+# Deny everything else
+host     all       all                0.0.0.0/0         reject

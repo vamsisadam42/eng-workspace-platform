@@ -1,0 +1,460 @@
+"""Fail-closed HTTP server runner for all isolated EWP tool microservices."""
+
+from __future__ import annotations
+
+import hmac
+import json
+import os
+import urllib.error
+import urllib.request
+from http import cookies
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+from urllib.parse import parse_qs, quote, urlparse
+
+from tools.domain import (
+    ALLOWED_JOBS,
+    ComplianceIntakeStore,
+    PostgresComplianceStore,
+    PostgresJobStore,
+    acl_search_documents,
+    analyze_schedule,
+    build_extractive_answer,
+    calculate_estimate,
+    evaluate_vm_entitlement,
+    export_schedule_csv_safe,
+    fetch_equipment_reports,
+    query_catalog_sample,
+    run_allowlisted_job,
+)
+
+SESSION_COOKIE_NAME = "ewp_session"
+
+TOOL_ACL: dict[str, set[str]] = {
+    "catalog-sample": {"employee", "app_owner", "platform_admin"},
+    "schedule-hub": {"employee", "app_owner", "platform_admin"},
+    "cost-estimator": {"employee", "app_owner", "platform_admin"},
+    "compliance-assist": {"employee", "app_owner", "platform_admin"},
+    "knowledge-search": {"employee", "app_owner", "platform_admin"},
+    "assistant-ui": {"employee", "app_owner", "platform_admin"},
+    "job-runner": {"app_owner", "platform_admin"},
+    "ops-reports": {"employee", "app_owner", "platform_admin"},
+    "vm-access-stub": {"app_owner", "platform_admin"},
+}
+
+
+def _const_eq(a: str | None, b: str | None) -> bool:
+    if not a or not b:
+        return False
+    return hmac.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
+
+
+def verify_session_remote(core_verify_url: str, internal_key: str, session_token: str) -> dict[str, Any] | None:
+    if not core_verify_url or not internal_key or not session_token:
+        return None
+    body = json.dumps({"session_token": session_token}).encode("utf-8")
+    req = urllib.request.Request(
+        core_verify_url,
+        data=body,
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "X-EWP-Internal-Key": internal_key,
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=3) as resp:
+            if resp.status != 200:
+                return None
+            data = json.loads(resp.read().decode("utf-8"))
+            if data.get("valid") is True and isinstance(data.get("user"), dict):
+                return data["user"]
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
+        return None
+    return None
+
+
+def call_knowledge_search_internal(
+    ks_url: str, internal_key: str, query: str, user: dict[str, Any]
+) -> list[dict[str, Any]]:
+    body = json.dumps({"query": query, "limit": 5}).encode("utf-8")
+    req = urllib.request.Request(
+        ks_url.rstrip("/") + "/api/search",
+        data=body,
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "X-EWP-Internal-Key": internal_key,
+            "X-EWP-Verified-User": str(user.get("username", "")),
+            "X-EWP-Verified-Role": str(user.get("platform_role", "")),
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=3) as resp:
+            if resp.status != 200:
+                return []
+            data = json.loads(resp.read().decode("utf-8"))
+            return list(data.get("results", []))
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
+        return []
+
+
+def build_reporting_conn_factory() -> Any:
+    import psycopg
+
+    dsn = os.environ.get("EWP_REPORTING_DSN")
+    if not dsn:
+        host = os.environ.get("EWP_DB_HOST", "postgres")
+        port = os.environ.get("EWP_DB_PORT", "5432")
+        db = os.environ.get("EWP_DB_NAME", "ewp_db")
+        pw = os.environ.get("EWP_DB_REPORTING_RO_PASSWORD", "")
+        dsn = f"postgresql://ewp_reporting_ro:{quote(pw, safe='')}@{host}:{port}/{quote(db, safe='')}"
+
+    def _connect() -> Any:
+        return psycopg.connect(dsn, autocommit=True)
+
+    return _connect
+
+
+def build_runtime_conn_factory() -> Any | None:
+    dsn = os.environ.get("EWP_RUNTIME_DSN")
+    host = os.environ.get("EWP_DB_HOST")
+    pw = os.environ.get("EWP_DB_RUNTIME_PASSWORD")
+    if not dsn and not (host and pw):
+        return None
+    import psycopg
+
+    if not dsn:
+        port = os.environ.get("EWP_DB_PORT", "5432")
+        db = os.environ.get("EWP_DB_NAME", "ewp_db")
+        dsn = f"postgresql://ewp_runtime:{quote(pw or '', safe='')}@{host}:{port}/{quote(db, safe='')}"
+
+    def _connect() -> Any:
+        return psycopg.connect(dsn, autocommit=False)
+
+    return _connect
+
+
+def make_tool_handler(
+    tool_name: str,
+    *,
+    internal_key: str,
+    core_verify_url: str,
+    knowledge_search_url: str = "http://knowledge-search:8005",
+    verify_fn: Any | None = None,
+    reporting_conn_factory: Any | None = None,
+    runtime_conn_factory: Any | None = None,
+) -> type[BaseHTTPRequestHandler]:
+    rt_cf = runtime_conn_factory if runtime_conn_factory is not None else build_runtime_conn_factory()
+    compliance_store = ComplianceIntakeStore()
+    pg_compliance = PostgresComplianceStore(rt_cf) if rt_cf else None
+    pg_jobs = PostgresJobStore(rt_cf) if rt_cf else None
+    job_history: list[dict[str, Any]] = []
+    allowed_roles = TOOL_ACL[tool_name]
+    do_verify = verify_fn or (lambda tok: verify_session_remote(core_verify_url, internal_key, tok))
+
+    class ToolHandler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            return
+
+        def _normalize_path(self, raw_path: str) -> str:
+            prefix = f"/tools/{tool_name}"
+            if raw_path.startswith(prefix + "/"):
+                return raw_path[len(prefix) :]
+            if raw_path == prefix:
+                return "/"
+            return raw_path
+
+        def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+            raw = json.dumps(payload).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _send_text(self, status: int, text: str, content_type: str, filename: str | None = None) -> None:
+            raw = text.encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Cache-Control", "no-store")
+            if filename:
+                self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _read_json(self) -> dict[str, Any]:
+            length = int(self.headers.get("Content-Length", "0") or "0")
+            if length <= 0:
+                return {}
+            if length > 512 * 1024:
+                raise ValueError("Payload too large.")
+            data = json.loads(self.rfile.read(length).decode("utf-8"))
+            return data if isinstance(data, dict) else {}
+
+        def _get_cookie(self, name: str) -> str | None:
+            raw = self.headers.get("Cookie")
+            if not raw:
+                return None
+            jar = cookies.SimpleCookie()
+            jar.load(raw)
+            m = jar.get(name)
+            return m.value if m else None
+
+        def _authenticate(self) -> tuple[dict[str, Any] | None, int, str]:
+            # Private knowledge-search requires internal key + verified identity headers OR verified session
+            if tool_name == "knowledge-search":
+                hdr_key = self.headers.get("X-EWP-Internal-Key")
+                if not internal_key or not _const_eq(hdr_key, internal_key):
+                    return None, 403, "Internal service key required."
+                v_role = (self.headers.get("X-EWP-Verified-Role") or "").strip()
+                v_user = (self.headers.get("X-EWP-Verified-User") or "").strip()
+                if v_role and v_user:
+                    if v_role not in allowed_roles:
+                        return None, 403, "Role not authorized."
+                    return {"username": v_user, "platform_role": v_role}, 200, ""
+                tok = self._get_cookie(SESSION_COOKIE_NAME)
+                user = do_verify(tok) if tok else None
+                if not user:
+                    return None, 401, "Authentication required."
+                if user.get("platform_role") not in allowed_roles:
+                    return None, 403, "Role not authorized."
+                return user, 200, ""
+
+            # All gateway-exposed tools fail closed via live core-api session verification
+            tok = self._get_cookie(SESSION_COOKIE_NAME)
+            if not tok:
+                return None, 401, "Authentication required."
+            user = do_verify(tok)
+            if not user:
+                return None, 401, "Invalid or expired session."
+            if user.get("platform_role") not in allowed_roles:
+                return None, 403, "Role not permitted for this tool."
+            return user, 200, ""
+
+        def _dispatch(self, method: str) -> None:
+            parsed = urlparse(self.path)
+            path = self._normalize_path(parsed.path)
+            qs = parse_qs(parsed.query)
+
+            if method == "GET" and path == "/health":
+                self._send_json(200, {"status": "ok", "service": tool_name})
+                return
+
+            if method == "GET" and path == "/":
+                self._send_json(200, {"service": tool_name, "status": "ok", "synthetic": True})
+                return
+
+            # Every API endpoint fails closed
+            user, err_status, err_msg = self._authenticate()
+            if user is None:
+                self._send_json(err_status, {"error": "access_denied", "detail": err_msg})
+                return
+
+            try:
+                if tool_name == "catalog-sample":
+                    if method == "GET" and path == "/api/items":
+                        q = qs.get("q", [""])[0]
+                        cat = qs.get("category", [""])[0]
+                        items = query_catalog_sample(q, cat)
+                        self._send_json(200, {"items": items, "count": len(items), "synthetic": True})
+                        return
+
+                elif tool_name == "schedule-hub":
+                    if method == "GET" and path == "/api/schedule":
+                        self._send_json(200, analyze_schedule(None))
+                        return
+                    if method == "POST" and path == "/api/analyze":
+                        body = self._read_json()
+                        cap = int(body.get("weekly_capacity_hours", 40))
+                        self._send_json(200, analyze_schedule(body.get("tasks"), weekly_capacity_hours=cap))
+                        return
+                    if method == "POST" and path == "/api/export-csv":
+                        body = self._read_json()
+                        tasks = body.get("tasks")
+                        data = analyze_schedule(tasks)["tasks"]
+                        self._send_text(200, export_schedule_csv_safe(data), "text/csv; charset=utf-8", "schedule-safe.csv")
+                        return
+
+                elif tool_name == "cost-estimator":
+                    if method == "POST" and path == "/api/estimate":
+                        body = self._read_json()
+                        res = calculate_estimate(
+                            body.get("items", []),
+                            contingency_pct=body.get("contingency_pct", "10"),
+                            claimed_total=body.get("claimed_total"),
+                        )
+                        self._send_json(200, res)
+                        return
+
+                elif tool_name == "compliance-assist":
+                    if method == "GET" and path == "/api/matrix":
+                        if pg_compliance and user.get("user_id"):
+                            self._send_json(
+                                200,
+                                pg_compliance.traceability_matrix(
+                                    actor_user_id=str(user["user_id"]),
+                                    actor_role=str(user["platform_role"]),
+                                ),
+                            )
+                        else:
+                            self._send_json(200, compliance_store.traceability_matrix())
+                        return
+                    if method == "POST" and path == "/api/intake":
+                        body = self._read_json()
+                        if pg_compliance and user.get("user_id"):
+                            rec = pg_compliance.submit_intake(
+                                body,
+                                actor_username=str(user["username"]),
+                                actor_user_id=str(user["user_id"]),
+                                actor_role=str(user["platform_role"]),
+                            )
+                        else:
+                            rec = compliance_store.submit_intake(body, actor_username=user["username"])
+                        self._send_json(201, {"record": rec})
+                        return
+
+                elif tool_name == "knowledge-search":
+                    if method == "POST" and path == "/api/search":
+                        body = self._read_json()
+                        results = acl_search_documents(
+                            str(body.get("query", "")),
+                            role=user["platform_role"],
+                            limit=int(body.get("limit", 5)),
+                        )
+                        self._send_json(200, {"results": results, "role": user["platform_role"], "synthetic": True})
+                        return
+
+                elif tool_name == "assistant-ui":
+                    if method == "POST" and path == "/api/ask":
+                        body = self._read_json()
+                        question = str(body.get("question", "")).strip()
+                        if not question:
+                            raise ValueError("Question is required.")
+                        docs = call_knowledge_search_internal(knowledge_search_url, internal_key, question, user)
+                        self._send_json(200, build_extractive_answer(question, docs))
+                        return
+
+                elif tool_name == "job-runner":
+                    if method == "GET" and path == "/api/jobs":
+                        if pg_jobs and user.get("user_id"):
+                            hist = pg_jobs.list_runs(
+                                actor_user_id=str(user["user_id"]),
+                                actor_role=str(user["platform_role"]),
+                            )
+                            storage = "postgresql_rls"
+                        else:
+                            hist = job_history[:25]
+                            storage = "memory"
+                        self._send_json(
+                            200,
+                            {
+                                "storage": storage,
+                                "allowlist": [
+                                    {"job_name": k, "description": v["description"]}
+                                    for k, v in ALLOWED_JOBS.items()
+                                ],
+                                "history": hist,
+                            },
+                        )
+                        return
+                    if method == "POST" and path == "/api/run":
+                        body = self._read_json()
+                        res = run_allowlisted_job(
+                            str(body.get("job_name", "")),
+                            actor_username=user["username"],
+                            actor_role=user["platform_role"],
+                        )
+                        if pg_jobs and user.get("user_id"):
+                            pg_jobs.record_run(
+                                res,
+                                actor_user_id=str(user["user_id"]),
+                                actor_role=str(user["platform_role"]),
+                            )
+                        else:
+                            job_history.insert(0, res)
+                        self._send_json(200, res)
+                        return
+
+                elif tool_name == "ops-reports":
+                    if method == "GET" and path == "/api/equipment":
+                        cf = reporting_conn_factory or build_reporting_conn_factory()
+                        self._send_json(200, fetch_equipment_reports(cf))
+                        return
+
+                elif tool_name == "vm-access-stub":
+                    if method == "GET" and path == "/api/entitlement":
+                        vm = qs.get("vm", ["ewp-lab-01"])[0]
+                        self._send_json(200, evaluate_vm_entitlement(role=user["platform_role"], target_vm=vm))
+                        return
+                    if method == "POST" and path == "/api/request":
+                        body = self._read_json()
+                        vm = str(body.get("target_vm", "ewp-lab-01"))
+                        res = evaluate_vm_entitlement(role=user["platform_role"], target_vm=vm)
+                        self._send_json(200 if res["entitled"] else 403, res)
+                        return
+
+                self._send_json(404, {"error": "not_found", "detail": "Tool endpoint not found."})
+            except PermissionError as exc:
+                self._send_json(403, {"error": "forbidden", "detail": str(exc)})
+            except ValueError as exc:
+                self._send_json(400, {"error": "bad_request", "detail": str(exc)})
+            except Exception:
+                self._send_json(500, {"error": "internal_error", "detail": "Tool internal error."})
+
+        def do_GET(self) -> None:  # noqa: N802
+            self._dispatch("GET")
+
+        def do_POST(self) -> None:  # noqa: N802
+            self._dispatch("POST")
+
+    return ToolHandler
+
+
+def create_tool_server(
+    tool_name: str,
+    host: str,
+    port: int,
+    *,
+    internal_key: str | None = None,
+    core_verify_url: str | None = None,
+    knowledge_search_url: str | None = None,
+    verify_fn: Any | None = None,
+    reporting_conn_factory: Any | None = None,
+) -> ThreadingHTTPServer:
+    handler = make_tool_handler(
+        tool_name,
+        internal_key=internal_key if internal_key is not None else os.environ.get("EWP_INTERNAL_API_KEY", ""),
+        core_verify_url=(
+            core_verify_url
+            if core_verify_url is not None
+            else os.environ.get("EWP_CORE_VERIFY_URL", "http://core-api:8000/internal/verify")
+        ),
+        knowledge_search_url=(
+            knowledge_search_url
+            if knowledge_search_url is not None
+            else os.environ.get("EWP_KNOWLEDGE_SEARCH_URL", "http://knowledge-search:8005")
+        ),
+        verify_fn=verify_fn,
+        reporting_conn_factory=reporting_conn_factory,
+    )
+    return ThreadingHTTPServer((host, port), handler)
+
+
+if __name__ == "__main__":
+    name = os.environ["TOOL_NAME"]
+    bind_host = os.environ.get("TOOL_BIND_HOST", "0.0.0.0")
+    bind_port = int(os.environ.get("TOOL_PORT", "8001"))
+    srv = create_tool_server(name, bind_host, bind_port)
+    print(f"tool {name} listening on {bind_host}:{bind_port}", flush=True)
+    srv.serve_forever()
