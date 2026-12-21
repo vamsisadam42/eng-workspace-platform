@@ -7,7 +7,9 @@ import unittest
 from tools.domain import (
     ComplianceIntakeStore,
     PostgresComplianceStore,
+    PostgresEstimateStore,
     PostgresJobStore,
+    PostgresScheduleStore,
     acl_search_documents,
     analyze_schedule,
     build_extractive_answer,
@@ -163,6 +165,22 @@ class DomainToolTests(unittest.TestCase):
         self.assertIn("set_config('app.current_user_id'", calls[0])
         self.assertIn("set_config('app.current_role'", calls[1])
         self.assertIn("FROM automation.job_runs", calls[2])
+
+        calls.clear()
+        PostgresEstimateStore(lambda: _RecConn()).list_estimates(
+            actor_user_id="11111111-1111-4111-8111-1111111111a1", actor_role="employee"
+        )
+        self.assertIn("set_config('app.current_user_id'", calls[0])
+        self.assertIn("set_config('app.current_role'", calls[1])
+        self.assertIn("FROM estimator.saved_estimates", calls[2])
+
+        calls.clear()
+        PostgresScheduleStore(lambda: _RecConn()).list_schedules(
+            actor_user_id="11111111-1111-4111-8111-1111111111a1", actor_role="employee"
+        )
+        self.assertIn("set_config('app.current_user_id'", calls[0])
+        self.assertIn("set_config('app.current_role'", calls[1])
+        self.assertIn("FROM work.saved_schedules", calls[2])
 
 
 if __name__ == "__main__":

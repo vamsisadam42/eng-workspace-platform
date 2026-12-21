@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import json
 import os
+import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, Query, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 
 from .models import AuthenticatedUser, AuthError, CoreError, ForbiddenError
 from .pg_adapter import PostgresRLSAdapter
@@ -68,9 +71,11 @@ def create_fastapi_app(store: Any | None = None) -> FastAPI:
     )
     manifest_meta = load_manifest_metadata()
 
-    app = FastAPI(title="EWP Core API", version="1.0.0", docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="EWP Core API", version="1.1.0", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.store = store
     app.state.internal_key = internal_key
+    started_at = time.monotonic()
+    req_counter = {"total": 0}
 
     @app.exception_handler(CoreError)
     async def core_error_handler(_request: Request, exc: CoreError) -> JSONResponse:
@@ -78,9 +83,10 @@ def create_fastapi_app(store: Any | None = None) -> FastAPI:
 
     @app.middleware("http")
     async def security_middleware(request: Request, call_next: Any) -> Response:
-        # Host header check (skip only if testclient uses 'testserver')
+        req_counter["total"] += 1
+        # Host header check (skip only if health/metrics internal probe)
         host_hdr = request.headers.get("host")
-        if request.url.path != "/api/v1/health" and not is_host_allowed(host_hdr, allowed_hosts):
+        if request.url.path not in ("/api/v1/health", "/internal/metrics") and not is_host_allowed(host_hdr, allowed_hosts):
             return JSONResponse(status_code=400, content={"error": "invalid_host", "detail": "Disallowed Host header."})
 
         # Origin header check on mutating browser endpoints (except internal service-to-service endpoint)
@@ -257,6 +263,94 @@ def create_fastapi_app(store: Any | None = None) -> FastAPI:
         user: AuthenticatedUser = Depends(require_user),
     ) -> dict[str, Any]:
         return {"events": store.list_audit_events(user, limit=limit)}
+
+    # --- Platform Health Dashboard (app_owner / platform_admin) ---
+    @app.get("/api/v1/platform/status")
+    def platform_status(user: AuthenticatedUser = Depends(require_user)) -> dict[str, Any]:
+        if user.platform_role not in ("app_owner", "platform_admin"):
+            store.log_audit_event(
+                actor_user_id=user.user_id,
+                action="platform.status",
+                target_type="platform",
+                target_id=None,
+                outcome="deny",
+                metadata={"role": user.platform_role},
+            )
+            raise ForbiddenError("app_owner or platform_admin role required.")
+        t0 = time.monotonic()
+        db_ok = False
+        migrations: list[str] = []
+        try:
+            db_ok = bool(store.healthcheck())
+        except Exception:
+            db_ok = False
+        if db_ok and hasattr(store, "get_schema_migrations"):
+            try:
+                migrations = list(store.get_schema_migrations())
+            except Exception:
+                migrations = []
+        db_latency_ms = round((time.monotonic() - t0) * 1000, 2)
+
+        services: list[dict[str, Any]] = []
+        for slug, meta in sorted(manifest_meta.items()):
+            host = meta.get("internal_host", slug)
+            port = meta.get("internal_port")
+            if not port:
+                continue
+            url = f"http://{host}:{port}/health"
+            st_ok = False
+            lat = 0.0
+            st0 = time.monotonic()
+            try:
+                with urllib.request.urlopen(url, timeout=1.5) as r:
+                    st_ok = r.status == 200
+            except (urllib.error.URLError, TimeoutError, OSError):
+                st_ok = False
+            lat = round((time.monotonic() - st0) * 1000, 2)
+            services.append(
+                {
+                    "app_slug": slug,
+                    "display_name": meta.get("display_name", slug),
+                    "gateway_exposed": bool(meta.get("gateway_exposed", True)),
+                    "status": "healthy" if st_ok else "unreachable",
+                    "latency_ms": lat,
+                }
+            )
+        all_ok = db_ok and all(s["status"] == "healthy" for s in services)
+        return {
+            "overall": "healthy" if all_ok else "degraded",
+            "version": "1.1.0",
+            "uptime_seconds": round(time.monotonic() - started_at, 1),
+            "database": {"status": "ok" if db_ok else "error", "latency_ms": db_latency_ms},
+            "migrations": migrations,
+            "services": services,
+            "synthetic": True,
+        }
+
+    # --- Internal Prometheus metrics (NOT exposed via nginx) ---
+    @app.get("/internal/metrics")
+    def internal_metrics() -> PlainTextResponse:
+        db_ok = 0
+        try:
+            db_ok = 1 if store.healthcheck() else 0
+        except Exception:
+            db_ok = 0
+        uptime = round(time.monotonic() - started_at, 2)
+        lines = [
+            "# HELP ewp_core_up Core API process health.",
+            "# TYPE ewp_core_up gauge",
+            "ewp_core_up 1",
+            "# HELP ewp_core_db_up PostgreSQL connectivity.",
+            "# TYPE ewp_core_db_up gauge",
+            f"ewp_core_db_up {db_ok}",
+            "# HELP ewp_core_uptime_seconds Core API uptime in seconds.",
+            "# TYPE ewp_core_uptime_seconds counter",
+            f"ewp_core_uptime_seconds {uptime}",
+            "# HELP ewp_core_requests_total Total HTTP requests handled.",
+            "# TYPE ewp_core_requests_total counter",
+            f"ewp_core_requests_total {req_counter['total']}",
+        ]
+        return PlainTextResponse("\n".join(lines) + "\n", media_type="text/plain; version=0.0.4")
 
     # --- Internal Service-to-Service Verification (NOT exposed via nginx) ---
     @app.post("/internal/verify")

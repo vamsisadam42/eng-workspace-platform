@@ -16,7 +16,9 @@ from tools.domain import (
     ALLOWED_JOBS,
     ComplianceIntakeStore,
     PostgresComplianceStore,
+    PostgresEstimateStore,
     PostgresJobStore,
+    PostgresScheduleStore,
     acl_search_documents,
     analyze_schedule,
     build_extractive_answer,
@@ -149,6 +151,8 @@ def make_tool_handler(
     compliance_store = ComplianceIntakeStore()
     pg_compliance = PostgresComplianceStore(rt_cf) if rt_cf else None
     pg_jobs = PostgresJobStore(rt_cf) if rt_cf else None
+    pg_estimates = PostgresEstimateStore(rt_cf) if rt_cf else None
+    pg_schedules = PostgresScheduleStore(rt_cf) if rt_cf else None
     job_history: list[dict[str, Any]] = []
     allowed_roles = TOOL_ACL[tool_name]
     do_verify = verify_fn or (lambda tok: verify_session_remote(core_verify_url, internal_key, tok))
@@ -274,6 +278,31 @@ def make_tool_handler(
                     if method == "GET" and path == "/api/schedule":
                         self._send_json(200, analyze_schedule(None))
                         return
+                    if method == "GET" and path == "/api/saved":
+                        if pg_schedules and user.get("user_id"):
+                            rows = pg_schedules.list_schedules(
+                                actor_user_id=str(user["user_id"]),
+                                actor_role=str(user["platform_role"]),
+                            )
+                            self._send_json(200, {"storage": "postgresql_rls", "schedules": rows})
+                        else:
+                            self._send_json(200, {"storage": "memory", "schedules": []})
+                        return
+                    if method == "POST" and path == "/api/save":
+                        body = self._read_json()
+                        cap = int(body.get("weekly_capacity_hours", 40))
+                        analysis = analyze_schedule(body.get("tasks"), weekly_capacity_hours=cap)
+                        if pg_schedules and user.get("user_id"):
+                            saved = pg_schedules.save_schedule(
+                                str(body.get("title", "Saved Synthetic Schedule")),
+                                analysis,
+                                actor_user_id=str(user["user_id"]),
+                                actor_role=str(user["platform_role"]),
+                            )
+                            self._send_json(201, {"schedule": saved, "storage": "postgresql_rls"})
+                        else:
+                            self._send_json(503, {"error": "db_unavailable", "detail": "Durable store not configured."})
+                        return
                     if method == "POST" and path == "/api/analyze":
                         body = self._read_json()
                         cap = int(body.get("weekly_capacity_hours", 40))
@@ -287,6 +316,34 @@ def make_tool_handler(
                         return
 
                 elif tool_name == "cost-estimator":
+                    if method == "GET" and path == "/api/saved":
+                        if pg_estimates and user.get("user_id"):
+                            rows = pg_estimates.list_estimates(
+                                actor_user_id=str(user["user_id"]),
+                                actor_role=str(user["platform_role"]),
+                            )
+                            self._send_json(200, {"storage": "postgresql_rls", "estimates": rows})
+                        else:
+                            self._send_json(200, {"storage": "memory", "estimates": []})
+                        return
+                    if method == "POST" and path == "/api/save":
+                        body = self._read_json()
+                        res = calculate_estimate(
+                            body.get("items", []),
+                            contingency_pct=body.get("contingency_pct", "10"),
+                            claimed_total=body.get("claimed_total"),
+                        )
+                        if pg_estimates and user.get("user_id"):
+                            saved = pg_estimates.save_estimate(
+                                str(body.get("title", "Saved Synthetic Estimate")),
+                                res,
+                                actor_user_id=str(user["user_id"]),
+                                actor_role=str(user["platform_role"]),
+                            )
+                            self._send_json(201, {"estimate": saved, "storage": "postgresql_rls"})
+                        else:
+                            self._send_json(503, {"error": "db_unavailable", "detail": "Durable store not configured."})
+                        return
                     if method == "POST" and path == "/api/estimate":
                         body = self._read_json()
                         res = calculate_estimate(

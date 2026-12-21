@@ -26,6 +26,7 @@ export default function ToolPage() {
   const [summary, setSummary] = useState("Confirm sanitized audit logging.");
   const [ownerTeam, setOwnerTeam] = useState("platform-eng");
   const [vmName, setVmName] = useState("ewp-lab-01");
+  const [saveTitle, setSaveTitle] = useState("SYN-Q1-Snapshot");
 
   useEffect(() => {
     setError("");
@@ -111,9 +112,28 @@ export default function ToolPage() {
 
       {slug === "schedule-hub" && (
         <div className="card">
+          <div className="row" style={{ marginBottom: 8 }}>
+            <input type="text" placeholder="Schedule snapshot title" value={saveTitle} onChange={(e) => setSaveTitle(e.target.value)} style={{ maxWidth: 260 }} />
+            <button
+              className="btn btn-primary"
+              onClick={() =>
+                void runAction(() =>
+                  apiFetch("/tools/schedule-hub/api/save", {
+                    method: "POST",
+                    body: JSON.stringify({ title: saveTitle, weekly_capacity_hours: 40 }),
+                  })
+                )
+              }
+            >
+              Save to PostgreSQL (FORCE RLS)
+            </button>
+          </div>
           <div className="row">
-            <button className="btn btn-primary" onClick={() => void runAction(() => apiFetch(`/tools/schedule-hub/api/schedule`))}>
+            <button className="btn" onClick={() => void runAction(() => apiFetch(`/tools/schedule-hub/api/schedule`))}>
               Refresh Schedule Analysis
+            </button>
+            <button className="btn" onClick={() => void runAction(() => apiFetch(`/tools/schedule-hub/api/saved`))}>
+              Load My Saved Schedules
             </button>
             <button
               className="btn"
@@ -139,6 +159,10 @@ export default function ToolPage() {
         <div className="card">
           <div className="grid grid-3">
             <div className="field">
+              <label>Snapshot Title</label>
+              <input type="text" value={saveTitle} onChange={(e) => setSaveTitle(e.target.value)} />
+            </div>
+            <div className="field">
               <label>Quantity</label>
               <input type="number" value={qty} onChange={(e) => setQty(Number(e.target.value))} />
             </div>
@@ -146,28 +170,50 @@ export default function ToolPage() {
               <label>Unit Cost (USD)</label>
               <input type="text" value={unitCost} onChange={(e) => setUnitCost(e.target.value)} />
             </div>
-            <div className="field">
-              <label>Claimed Total (optional reconciliation)</label>
-              <input type="text" value={claimedTotal} onChange={(e) => setClaimedTotal(e.target.value)} placeholder="e.g. 9240.00" />
-            </div>
           </div>
-          <button
-            className="btn btn-primary"
-            onClick={() =>
-              void runAction(() =>
-                apiFetch("/tools/cost-estimator/api/estimate", {
-                  method: "POST",
-                  body: JSON.stringify({
-                    contingency_pct: "10",
-                    claimed_total: claimedTotal || undefined,
-                    items: [{ code: "SEAL-KIT-A", description: "Synthetic seal kit", qty, unit_cost: unitCost }],
-                  }),
-                })
-              )
-            }
-          >
-            Calculate Server-Side Decimal Total
-          </button>
+          <div className="field" style={{ maxWidth: 320 }}>
+            <label>Claimed Total (optional reconciliation)</label>
+            <input type="text" value={claimedTotal} onChange={(e) => setClaimedTotal(e.target.value)} placeholder="e.g. 9240.00" />
+          </div>
+          <div className="row">
+            <button
+              className="btn btn-primary"
+              onClick={() =>
+                void runAction(() =>
+                  apiFetch("/tools/cost-estimator/api/estimate", {
+                    method: "POST",
+                    body: JSON.stringify({
+                      contingency_pct: "10",
+                      claimed_total: claimedTotal || undefined,
+                      items: [{ code: "SEAL-KIT-A", description: "Synthetic seal kit", qty, unit_cost: unitCost }],
+                    }),
+                  })
+                )
+              }
+            >
+              Calculate Server-Side Decimal Total
+            </button>
+            <button
+              className="btn"
+              onClick={() =>
+                void runAction(() =>
+                  apiFetch("/tools/cost-estimator/api/save", {
+                    method: "POST",
+                    body: JSON.stringify({
+                      title: saveTitle,
+                      contingency_pct: "10",
+                      items: [{ code: "SEAL-KIT-A", description: "Synthetic seal kit", qty, unit_cost: unitCost }],
+                    }),
+                  })
+                )
+              }
+            >
+              Save to PostgreSQL (FORCE RLS)
+            </button>
+            <button className="btn" onClick={() => void runAction(() => apiFetch("/tools/cost-estimator/api/saved"))}>
+              Load My Saved Estimates
+            </button>
+          </div>
         </div>
       )}
 

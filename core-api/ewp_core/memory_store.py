@@ -93,6 +93,9 @@ class InMemoryStore:
     def healthcheck(self) -> bool:
         return True
 
+    def get_schema_migrations(self) -> list[str]:
+        return []
+
     def log_audit_event(
         self,
         *,

@@ -133,6 +133,11 @@ class PostgresRLSAdapter:
             row = cur.fetchone()
             return bool(row and row[0] == 1)
 
+    def get_schema_migrations(self) -> list[str]:
+        with self._tx() as cur:
+            cur.execute("SELECT version FROM core.schema_migrations ORDER BY version ASC")
+            return [str(r[0]) for r in cur.fetchall()]
+
     def authenticate(self, username: str, password: str) -> tuple[str, AuthenticatedUser]:
         uname = validate_non_empty_str(username, "username", 80).lower()
         if not isinstance(password, str) or not password:

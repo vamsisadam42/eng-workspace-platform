@@ -68,6 +68,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         <nav className="nav-group">
           <div className="nav-group-label">Governance</div>
+          <Link href="/status" className={`nav-link ${pathname === "/status" ? "active" : ""}`}>
+            Platform Status
+          </Link>
           <Link href="/audit" className={`nav-link ${pathname === "/audit" ? "active" : ""}`}>
             Audit Log
           </Link>

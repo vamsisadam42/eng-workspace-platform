@@ -115,15 +115,22 @@ services:
       retries: 5
 
   schedule-hub:
-    image: ewp-tool-stdlib:1.0.0
+    image: ewp-tool-ops-reports:1.0.0
     <<: *tool-security
     environment:
       TOOL_NAME: schedule-hub
       TOOL_PORT: "8002"
       EWP_INTERNAL_API_KEY: ${EWP_INTERNAL_API_KEY}
       EWP_CORE_VERIFY_URL: http://core-api:8000/internal/verify
-    networks: [ewp_internal]
-    depends_on: { catalog-sample: { condition: service_started }, core-api: { condition: service_healthy } }
+      EWP_DB_HOST: postgres
+      EWP_DB_PORT: "5432"
+      EWP_DB_NAME: ${EWP_DB_NAME}
+      EWP_DB_RUNTIME_PASSWORD: ${EWP_DB_RUNTIME_PASSWORD}
+    networks: [ewp_data, ewp_internal]
+    depends_on:
+      postgres: { condition: service_healthy }
+      ops-reports: { condition: service_started }
+      core-api: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8002/health',timeout=2).status==200 else 1)"]
       interval: 10s
@@ -131,15 +138,22 @@ services:
       retries: 5
 
   cost-estimator:
-    image: ewp-tool-stdlib:1.0.0
+    image: ewp-tool-ops-reports:1.0.0
     <<: *tool-security
     environment:
       TOOL_NAME: cost-estimator
       TOOL_PORT: "8003"
       EWP_INTERNAL_API_KEY: ${EWP_INTERNAL_API_KEY}
       EWP_CORE_VERIFY_URL: http://core-api:8000/internal/verify
-    networks: [ewp_internal]
-    depends_on: { catalog-sample: { condition: service_started }, core-api: { condition: service_healthy } }
+      EWP_DB_HOST: postgres
+      EWP_DB_PORT: "5432"
+      EWP_DB_NAME: ${EWP_DB_NAME}
+      EWP_DB_RUNTIME_PASSWORD: ${EWP_DB_RUNTIME_PASSWORD}
+    networks: [ewp_data, ewp_internal]
+    depends_on:
+      postgres: { condition: service_healthy }
+      ops-reports: { condition: service_started }
+      core-api: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8003/health',timeout=2).status==200 else 1)"]
       interval: 10s

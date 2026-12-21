@@ -36,13 +36,14 @@ services:
       retries: 5
 
   schedule-hub:
-    image: ${EWP_TOOL_STDLIB_IMAGE:-ghcr.io/vamsisadam42/ewp-tool-stdlib:1.0.0}
+    image: ${EWP_TOOL_PG_IMAGE:-ghcr.io/vamsisadam42/ewp-tool-ops-reports:1.0.0}
     <<: *tool-security
     environment:
       TOOL_NAME: schedule-hub
       TOOL_PORT: "8002"
       EWP_INTERNAL_API_KEY: ${EWP_INTERNAL_API_KEY}
       EWP_CORE_VERIFY_URL: ${EWP_CORE_VERIFY_URL}
+      EWP_RUNTIME_DSN: ${EWP_DB_RUNTIME_DSN}
     ports: ["${EWP_TOOLS_BIND_IP:-0.0.0.0}:8002:8002"]
     networks: [ewp_tools_vlan]
     healthcheck:
@@ -52,13 +53,14 @@ services:
       retries: 5
 
   cost-estimator:
-    image: ${EWP_TOOL_STDLIB_IMAGE:-ghcr.io/vamsisadam42/ewp-tool-stdlib:1.0.0}
+    image: ${EWP_TOOL_PG_IMAGE:-ghcr.io/vamsisadam42/ewp-tool-ops-reports:1.0.0}
     <<: *tool-security
     environment:
       TOOL_NAME: cost-estimator
       TOOL_PORT: "8003"
       EWP_INTERNAL_API_KEY: ${EWP_INTERNAL_API_KEY}
       EWP_CORE_VERIFY_URL: ${EWP_CORE_VERIFY_URL}
+      EWP_RUNTIME_DSN: ${EWP_DB_RUNTIME_DSN}
     ports: ["${EWP_TOOLS_BIND_IP:-0.0.0.0}:8003:8003"]
     networks: [ewp_tools_vlan]
     healthcheck:

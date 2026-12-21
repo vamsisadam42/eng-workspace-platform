@@ -471,6 +471,188 @@ class PostgresJobStore:
         return out
 
 
+class PostgresEstimateStore:
+    """Owner-only FORCE-RLS-backed saved cost estimates store (ewp_runtime)."""
+
+    def __init__(self, conn_factory: Callable[[], Any]) -> None:
+        self._conn_factory = conn_factory
+
+    def _set_rls(self, cur: Any, *, user_id: str, role: str) -> None:
+        cur.execute("SELECT set_config('app.current_user_id', %s, true)", (user_id,))
+        cur.execute("SELECT set_config('app.current_role', %s, true)", (role,))
+
+    def save_estimate(
+        self, title: str, result: dict[str, Any], *, actor_user_id: str, actor_role: str
+    ) -> dict[str, Any]:
+        safe_title = str(title or "").strip()[:160]
+        if not safe_title:
+            raise ValueError("Estimate title is required.")
+        est_id = str(uuid.uuid4())
+        canonical = json.dumps(result["items"], sort_keys=True, separators=(",", ":"))
+        digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        conn = self._conn_factory()
+        try:
+            with conn.cursor() as cur:
+                self._set_rls(cur, user_id=actor_user_id, role=actor_role)
+                cur.execute(
+                    """
+                    INSERT INTO estimator.saved_estimates
+                      (estimate_id, owner_user_id, title, currency, subtotal, contingency_pct,
+                       computed_total, items_json, content_sha256, synthetic_flag)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, true)
+                    RETURNING estimate_id, title, currency, subtotal, contingency_pct,
+                              computed_total, items_json, content_sha256, created_at
+                    """,
+                    (
+                        est_id,
+                        actor_user_id,
+                        safe_title,
+                        result.get("currency", "USD"),
+                        result["subtotal"],
+                        result["contingency_pct"],
+                        result["computed_total"],
+                        json.dumps(result["items"]),
+                        digest,
+                    ),
+                )
+                r = cur.fetchone()
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+        return self._row(r)
+
+    def list_estimates(self, *, actor_user_id: str, actor_role: str, limit: int = 25) -> list[dict[str, Any]]:
+        conn = self._conn_factory()
+        try:
+            with conn.cursor() as cur:
+                self._set_rls(cur, user_id=actor_user_id, role=actor_role)
+                cur.execute(
+                    """
+                    SELECT estimate_id, title, currency, subtotal, contingency_pct,
+                           computed_total, items_json, content_sha256, created_at
+                    FROM estimator.saved_estimates
+                    ORDER BY created_at DESC
+                    LIMIT %s
+                    """,
+                    (max(1, min(int(limit), 100)),),
+                )
+                rows = cur.fetchall()
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+        return [self._row(r) for r in rows]
+
+    @staticmethod
+    def _row(r: Any) -> dict[str, Any]:
+        items = r[6] if isinstance(r[6], list) else json.loads(r[6] or "[]")
+        return {
+            "estimate_id": str(r[0]),
+            "title": r[1],
+            "currency": r[2],
+            "subtotal": str(r[3]),
+            "contingency_pct": str(r[4]),
+            "computed_total": str(r[5]),
+            "items": items,
+            "content_sha256": r[7],
+            "created_at": r[8].isoformat() if hasattr(r[8], "isoformat") else str(r[8]),
+            "synthetic": True,
+        }
+
+
+class PostgresScheduleStore:
+    """Owner-only FORCE-RLS-backed saved schedules store (ewp_runtime)."""
+
+    def __init__(self, conn_factory: Callable[[], Any]) -> None:
+        self._conn_factory = conn_factory
+
+    def _set_rls(self, cur: Any, *, user_id: str, role: str) -> None:
+        cur.execute("SELECT set_config('app.current_user_id', %s, true)", (user_id,))
+        cur.execute("SELECT set_config('app.current_role', %s, true)", (role,))
+
+    def save_schedule(
+        self, title: str, analysis: dict[str, Any], *, actor_user_id: str, actor_role: str
+    ) -> dict[str, Any]:
+        safe_title = str(title or "").strip()[:160]
+        if not safe_title:
+            raise ValueError("Schedule title is required.")
+        sid = str(uuid.uuid4())
+        conn = self._conn_factory()
+        try:
+            with conn.cursor() as cur:
+                self._set_rls(cur, user_id=actor_user_id, role=actor_role)
+                cur.execute(
+                    """
+                    INSERT INTO work.saved_schedules
+                      (schedule_id, owner_user_id, title, weekly_capacity_hours, has_cycles,
+                       warning_count, tasks_json, synthetic_flag)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, true)
+                    RETURNING schedule_id, title, weekly_capacity_hours, has_cycles,
+                              warning_count, tasks_json, created_at
+                    """,
+                    (
+                        sid,
+                        actor_user_id,
+                        safe_title,
+                        int(analysis.get("weekly_capacity_hours", 40)),
+                        bool(analysis.get("has_cycles", False)),
+                        len(analysis.get("capacity_warnings", [])),
+                        json.dumps(analysis.get("tasks", [])),
+                    ),
+                )
+                r = cur.fetchone()
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+        return self._row(r)
+
+    def list_schedules(self, *, actor_user_id: str, actor_role: str, limit: int = 25) -> list[dict[str, Any]]:
+        conn = self._conn_factory()
+        try:
+            with conn.cursor() as cur:
+                self._set_rls(cur, user_id=actor_user_id, role=actor_role)
+                cur.execute(
+                    """
+                    SELECT schedule_id, title, weekly_capacity_hours, has_cycles,
+                           warning_count, tasks_json, created_at
+                    FROM work.saved_schedules
+                    ORDER BY created_at DESC
+                    LIMIT %s
+                    """,
+                    (max(1, min(int(limit), 100)),),
+                )
+                rows = cur.fetchall()
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+        return [self._row(r) for r in rows]
+
+    @staticmethod
+    def _row(r: Any) -> dict[str, Any]:
+        tasks = r[5] if isinstance(r[5], list) else json.loads(r[5] or "[]")
+        return {
+            "schedule_id": str(r[0]),
+            "title": r[1],
+            "weekly_capacity_hours": int(r[2]),
+            "has_cycles": bool(r[3]),
+            "warning_count": int(r[4]),
+            "tasks": tasks,
+            "created_at": r[6].isoformat() if hasattr(r[6], "isoformat") else str(r[6]),
+            "synthetic": True,
+        }
+
+
 # ---------------------------------------------------------------------------
 # 5. Private Knowledge Search (ACL-filtered synthetic SOPs)
 # ---------------------------------------------------------------------------
