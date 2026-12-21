@@ -37,6 +37,26 @@ from tools.proposal_engine import (
     calculate_proposal,
     export_proposal_csv_safe,
 )
+from tools.standards_engine import (
+    DEVIATION_MATRIX,
+    GAMP5_CATEGORIES,
+    ISO_CLEANROOM_LIMITS,
+    PACKML_STATES,
+    STANDARDS_SOURCES,
+    WHO_STATUS_LABELS,
+    PostgresStandardsArtifactStore,
+    assess_gamp5_category,
+    build_isa88_recipe,
+    build_isa95_model,
+    build_standards_pack_zip,
+    calculate_bud_and_release_tests,
+    calculate_sampling_and_labels,
+    classify_gmp_deviation,
+    classify_iso_cleanroom,
+    export_gamp5_rtm_csv_safe,
+    generate_who_sop_pack,
+    step_packml_state,
+)
 
 SESSION_COOKIE_NAME = "ewp_session"
 
@@ -162,6 +182,7 @@ def make_tool_handler(
     pg_estimates = PostgresEstimateStore(rt_cf) if rt_cf else None
     pg_proposals = PostgresProposalStore(rt_cf) if rt_cf else None
     pg_schedules = PostgresScheduleStore(rt_cf) if rt_cf else None
+    pg_artifacts = PostgresStandardsArtifactStore(rt_cf) if rt_cf else None
     job_history: list[dict[str, Any]] = []
     allowed_roles = TOOL_ACL[tool_name]
     do_verify = verify_fn or (lambda tok: verify_session_remote(core_verify_url, internal_key, tok))
@@ -447,6 +468,85 @@ def make_tool_handler(
                         else:
                             rec = compliance_store.submit_intake(body, actor_username=user["username"])
                         self._send_json(201, {"record": rec})
+                        return
+                    if method == "GET" and path == "/api/standards/catalog":
+                        self._send_json(
+                            200,
+                            {
+                                "sources": STANDARDS_SOURCES,
+                                "iso_cleanrooms": ISO_CLEANROOM_LIMITS,
+                                "status_labels": WHO_STATUS_LABELS,
+                                "deviation_matrix": DEVIATION_MATRIX,
+                                "gamp5_categories": GAMP5_CATEGORIES,
+                                "packml_states": [
+                                    {"state": k, "kind": v["kind"], "transitions": v["transitions"]}
+                                    for k, v in PACKML_STATES.items()
+                                ],
+                                "synthetic": True,
+                            },
+                        )
+                        return
+                    if method == "POST" and path == "/api/standards/gmp/iso":
+                        body = self._read_json()
+                        self._send_json(200, classify_iso_cleanroom(str(body.get("iso_class", "ISO 5"))))
+                        return
+                    if method == "POST" and path == "/api/standards/gmp/bud":
+                        self._send_json(200, calculate_bud_and_release_tests(self._read_json()))
+                        return
+                    if method == "POST" and path == "/api/standards/gmp/sampling":
+                        self._send_json(200, calculate_sampling_and_labels(self._read_json()))
+                        return
+                    if method == "POST" and path == "/api/standards/gmp/deviation":
+                        self._send_json(200, classify_gmp_deviation(self._read_json()))
+                        return
+                    if method == "POST" and path == "/api/standards/gmp/generate-sop":
+                        self._send_json(200, generate_who_sop_pack(self._read_json()))
+                        return
+                    if method == "POST" and path == "/api/standards/gamp5/assess":
+                        self._send_json(200, assess_gamp5_category(self._read_json()))
+                        return
+                    if method == "POST" and path == "/api/standards/gamp5/export-csv":
+                        assessment = assess_gamp5_category(self._read_json())
+                        self._send_text(200, export_gamp5_rtm_csv_safe(assessment), "text/csv; charset=utf-8", "GAMP5-VModel-RTM.csv")
+                        return
+                    if method == "POST" and path == "/api/standards/isa95/generate":
+                        self._send_json(200, build_isa95_model(self._read_json()))
+                        return
+                    if method == "POST" and path == "/api/standards/isa88/generate":
+                        self._send_json(200, build_isa88_recipe(self._read_json()))
+                        return
+                    if method == "POST" and path == "/api/standards/isa88/packml-step":
+                        body = self._read_json()
+                        self._send_json(
+                            200,
+                            step_packml_state(str(body.get("current_state", "Stopped")), str(body.get("command", "reset"))),
+                        )
+                        return
+                    if method == "POST" and path == "/api/standards/export-pack":
+                        bundle = build_standards_pack_zip(self._read_json())
+                        self._send_bytes(200, bundle, "application/zip", "EWP-Standards-Automation-Pack.zip")
+                        return
+                    if method == "GET" and path == "/api/standards/artifacts":
+                        if pg_artifacts and user.get("user_id"):
+                            rows = pg_artifacts.list_artifacts(
+                                actor_user_id=str(user["user_id"]),
+                                actor_role=str(user["platform_role"]),
+                            )
+                            self._send_json(200, {"storage": "postgresql_rls", "artifacts": rows})
+                        else:
+                            self._send_json(200, {"storage": "memory", "artifacts": []})
+                        return
+                    if method == "POST" and path == "/api/standards/artifacts":
+                        body = self._read_json()
+                        if pg_artifacts and user.get("user_id"):
+                            saved = pg_artifacts.save_artifact(
+                                body,
+                                actor_user_id=str(user["user_id"]),
+                                actor_role=str(user["platform_role"]),
+                            )
+                            self._send_json(201, {"artifact": saved, "storage": "postgresql_rls"})
+                        else:
+                            self._send_json(503, {"error": "db_unavailable", "detail": "Durable store not configured."})
                         return
 
                 elif tool_name == "knowledge-search":

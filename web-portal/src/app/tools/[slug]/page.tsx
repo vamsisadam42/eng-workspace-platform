@@ -5,11 +5,11 @@ import { useParams } from "next/navigation";
 import React from "react";
 import { useAuth } from "@/components/AuthProvider";
 import { AssistantWorkspace } from "@/components/tools/AssistantWorkspace";
+import { ComplianceStudioView } from "@/components/tools/ComplianceStudioView";
 import { CostEstimatorView } from "@/components/tools/CostEstimatorView";
 import { OpsReportsView } from "@/components/tools/OpsReportsView";
 import {
   CatalogSampleView,
-  ComplianceView,
   JobRunnerView,
   VmAccessView,
 } from "@/components/tools/OtherToolViews";
@@ -42,7 +42,7 @@ export default function ToolPage() {
     case "catalog-sample":
       return <CatalogSampleView />;
     case "compliance-assist":
-      return <ComplianceView />;
+      return <ComplianceStudioView />;
     case "job-runner":
       return <JobRunnerView />;
     case "vm-access-stub":

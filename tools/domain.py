@@ -699,6 +699,67 @@ SYNTHETIC_KNOWLEDGE_DOCS: list[dict[str, Any]] = [
             "Secret tokens, passwords, and private notes are redacted prior to persistence."
         ),
     },
+    {
+        "doc_id": "GMP-503B",
+        "title": "FDA 503B CGMP Guidance Summary (Uploaded PDF — Draft Rev 2)",
+        "classification": "internal",
+        "allowed_roles": ["employee", "app_owner", "platform_admin"],
+        "text": (
+            "ISO 14644-1:2015 Table 1 cleanroom limits at 0.5 um are ISO 5: 3520, ISO 6: 35200, ISO 7: 352000, and ISO 8: 3520000 particles per m3. "
+            "HEPA integrity certification and media fills occur semi-annually. "
+            "Default BUD Table D (sterile <=1000 units) aseptic without completed sterility test is 6 days RT / 9 days refrigerated / 45 days frozen unpreserved, or 28 / 42 / 45 days preserved. "
+            "Reserve samples are required above 10000 units per 6 months at one sample per 1000 units held 30 days beyond expiry. "
+            "Bracketing tests 2 levels (high/low) for 3-4 concentrations, 3 levels for 5-10, and 4 levels above 10. "
+            "Penicillin and beta-lactam products require dedicated segregated facilities per 21 CFR 211.42(d)."
+        ),
+    },
+    {
+        "doc_id": "GMP-WHO1",
+        "title": "WHO Guide to GMP Part 1: SOPs & Master Formulae (Uploaded PDF — WHO/VSQ/97.01)",
+        "classification": "internal",
+        "allowed_roles": ["employee", "app_owner", "platform_admin"],
+        "text": (
+            "WHO status labels use Yellow for Quarantine, Green for Released, and Red for Rejected. "
+            "Good Documentation Practice (GDP) prohibits erasures or white-out; use a single-line cross-out with initials and date. "
+            "Every SOP includes 7 sections: Purpose (WHY), Scope (WHEN/WHERE), Responsibility (WHO), Materials & Equipment (WHAT), Procedure (HOW), Reporting (WHAT NEXT), and Reference Documents. "
+            "WHO Annex 1 raw material sampling for active ingredients pulls 2 samples for 2-15 containers, 3 for 16-25, 4 for 26-90, 8 for 91-150, and 13 for >=151 containers. "
+            "Extra label allowance is +5 (1-300), +10 (301-750), +15 (751-1000), +20 (1001-3000), +25 (3001-5000), and +0.5% above 5000."
+        ),
+    },
+    {
+        "doc_id": "GAMP-5-2E",
+        "title": "ISPE GAMP 5 (2nd Edition) & CSA Summary (Public Web Standard)",
+        "classification": "internal",
+        "allowed_roles": ["employee", "app_owner", "platform_admin"],
+        "text": (
+            "GAMP 5 2nd Edition classifies software into Category 1 (Infrastructure), Category 3 (Non-configured COTS), Category 4 (Configured product like MES/SCADA/LIMS), and Category 5 (Custom application code); legacy Category 2 is retired. "
+            "Validation follows the V-Model linking URS to FS/CS, DS (for Cat 5), IQ, OQ, and PQ across Concept, Project, Operation, and Retirement lifecycle phases. "
+            "Critical Thinking and FDA CSA favor scripted testing for high-risk GxP functions and unscripted or leveraged supplier testing for low-risk functions."
+        ),
+    },
+    {
+        "doc_id": "ISA-95-AG5",
+        "title": "ISA-95 Hierarchy & B2M Integration Guide (Uploaded PDF — AG5 Guide)",
+        "classification": "internal",
+        "allowed_roles": ["employee", "app_owner", "platform_admin"],
+        "text": (
+            "ISA-95 defines the Enterprise, Site, Area, Work Center, and Work Unit hierarchy integrating Level 4 ERP, Level 3 MES/MOM, and Levels 2/1/0 Control systems. "
+            "Standardized Business-to-Manufacturing (B2M) exchanges carry production orders, material definitions, equipment capabilities, and workforce skills matrices. "
+            "ISA-95 is a voluntary standard with ISA conformity assessments and integrates cleanly with ISO 9001 and ISO 14001."
+        ),
+    },
+    {
+        "doc_id": "ISA-88-PML",
+        "title": "ISA-88 / IEC 61512 & PackML Summary (Public Web Standard)",
+        "classification": "internal",
+        "allowed_roles": ["employee", "app_owner", "platform_admin"],
+        "text": (
+            "ISA-88 uses a 7-level Physical Model (Enterprise, Site, Area, Process Cell, Unit, Equipment Module, Control Module) where Unit is the mandatory boundary. "
+            "The 4-level Procedural Model contains Procedure, Unit Procedure, Operation, and Phase. "
+            "The 4 recipe types are General, Site, Master, and Control, each with 5 elements: Header, Formula, Equipment Requirements, Procedure, and Other Information. "
+            "PackML (ISA-TR88.00.02) defines 17 standardized machine states including Stopped, Resetting, Idle, Starting, Execute, Holding, Held, Suspending, Suspended, Completing, Complete, Stopping, Aborting, Aborted, and Clearing."
+        ),
+    },
 ]
 
 

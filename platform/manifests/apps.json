@@ -46,17 +46,17 @@
     },
     {
       "app_slug": "compliance-assist",
-      "display_name": "Compliance Assist",
+      "display_name": "Compliance & Standards Studio",
       "category": "Engineering Tools",
       "route_prefix": "/tools/compliance-assist",
       "internal_host": "compliance-assist",
       "internal_port": 8004,
       "gateway_exposed": true,
       "owner_team": "qa-compliance",
-      "version": "1.0.0",
+      "version": "3.1.0",
       "allowed_roles": ["employee", "app_owner", "platform_admin"],
       "status": "active",
-      "description": "Durable intake validation and requirement traceability matrix."
+      "description": "GMP (FDA 503B & WHO), GAMP 5/CSA, ISA-95 ERP-MES, and ISA-88/PackML automation studio."
     },
     {
       "app_slug": "knowledge-search",

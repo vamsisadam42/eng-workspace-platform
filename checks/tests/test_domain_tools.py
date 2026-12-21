@@ -21,6 +21,22 @@ from tools.domain import (
 )
 from tools.pptx_builder import build_proposal_pptx
 from tools.proposal_engine import PROPOSAL_TEMPLATES, calculate_proposal, export_proposal_csv_safe
+from tools.standards_engine import (
+    PACKML_STATES,
+    PostgresStandardsArtifactStore,
+    assess_gamp5_category,
+    build_isa88_recipe,
+    build_isa95_model,
+    build_standards_pack_zip,
+    calculate_bud_and_release_tests,
+    calculate_label_allowance,
+    calculate_sampling_and_labels,
+    classify_gmp_deviation,
+    classify_iso_cleanroom,
+    export_gamp5_rtm_csv_safe,
+    generate_who_sop_pack,
+    step_packml_state,
+)
 
 
 class _FakeCursor:
@@ -223,6 +239,116 @@ class DomainToolTests(unittest.TestCase):
                 self.assertIn(f"ppt/slides/slide{idx}.xml", names)
             s1 = zf.read("ppt/slides/slide1.xml").decode("utf-8")
             self.assertIn("PROP-TEST-1", s1)
+
+    def test_gmp_gamp5_isa95_isa88_automation_engine(self) -> None:
+        import io, zipfile
+
+        # 1. FDA 503B Table D (sterile aseptic unpreserved: 6d RT / 9d frig / 45d frozen)
+        b_rt = calculate_bud_and_release_tests({"sterile": True, "storage_temp": "rt", "preserved": False, "batch_units_6mo": 12000, "num_concentrations": 6, "beta_lactam": True})
+        self.assertEqual(b_rt["default_bud_days"], 6)
+        self.assertTrue(b_rt["reserve_sample_required"])
+        self.assertEqual(b_rt["reserve_samples_per_6mo"], 12)
+        self.assertEqual(b_rt["bracketing_plan"]["levels_to_test"], 3)
+        self.assertTrue(any("211.42(d)" in w for w in b_rt["warnings"]))
+
+        # Sterile completed passing sterility test preserved -> 42/42/45
+        b_done = calculate_bud_and_release_tests({"sterile": True, "sterility_test_completed": True, "preserved": True, "storage_temp": "rt"})
+        self.assertEqual(b_done["default_bud_days"], 42)
+
+        # Non-sterile solid -> 180d; aw<=0.6 -> 90d; aqueous unpreserved -> 14d
+        self.assertEqual(calculate_bud_and_release_tests({"sterile": False, "form_type": "solid"})["default_bud_days"], 180)
+        self.assertEqual(calculate_bud_and_release_tests({"sterile": False, "form_type": "aqueous", "water_activity": 0.5})["default_bud_days"], 90)
+        self.assertEqual(calculate_bud_and_release_tests({"sterile": False, "form_type": "aqueous", "water_activity": 0.9, "preserved": False})["default_bud_days"], 14)
+
+        # ISO 14644-1:2015 Table 1 lookup
+        self.assertEqual(classify_iso_cleanroom("ISO 5")["particles_05um_m3"], 3520)
+        self.assertEqual(classify_iso_cleanroom("ISO 8")["particles_05um_m3"], 3520000)
+
+        # WHO Annex 1 sampling & label allowances + reconciliation
+        self.assertEqual(calculate_label_allowance(1000)["extra_allowance"], 15)
+        self.assertEqual(calculate_label_allowance(10000)["extra_allowance"], 50)
+        s_res = calculate_sampling_and_labels({"material_type": "active", "container_count": 30, "label_required": 1000, "labels_used": 995, "labels_damaged": 12, "labels_returned": 8})
+        self.assertEqual(s_res["samples_to_pull"], 4)
+        self.assertTrue(s_res["reconciliation"]["balanced"])
+
+        # WHO Deviation & SOP + 5-Part Master Formula
+        self.assertTrue(classify_gmp_deviation({"severity": "critical"})["capa_required"])
+        sop = generate_who_sop_pack({"sop_number": "SOP-T1", "title": "Line Clearance", "iso_class": "ISO 7"})
+        self.assertEqual(len(sop["sop_sections"]), 7)
+        self.assertEqual(len(sop["master_formula_stages"]), 5)
+        self.assertIn("single-line cross-out", sop["markdown"].lower())
+
+        # GAMP 5 (2nd Ed.) classification + V-Model RTM + CSV injection safety
+        g5 = assess_gamp5_category({"system_name": "TestApp", "custom_code": True, "gxp_impact": "high", "requirements": ["=CMD|calc", "Audit trail signature"]})
+        self.assertEqual(g5["category"], "Category 5")
+        self.assertEqual(g5["risk_level"], "High")
+        self.assertEqual(len(g5["rtm"]), 2)
+        csv_txt = export_gamp5_rtm_csv_safe(g5)
+        self.assertIn("'=CMD|calc", csv_txt)
+
+        # ISA-95 B2M JSON & readiness score
+        i95 = build_isa95_model({"checked_ids": ["I95-01", "I95-02", "I95-03"]})
+        self.assertEqual(i95["readiness_pct"], 50)
+        self.assertEqual(i95["b2m_payload"]["schema"], "ISA-95.B2M.ProductionSchedule.v2")
+
+        # ISA-88 Master Recipe & PackML 17-state machine
+        self.assertEqual(len(PACKML_STATES), 17)
+        i88 = build_isa88_recipe({"recipe_id": "MR-99", "batch_size_l": 500})
+        self.assertEqual(i88["master_recipe"]["header"]["recipe_id"], "MR-99")
+        self.assertEqual(step_packml_state("Stopped", "reset")["current"], "Resetting")
+        with self.assertRaises(ValueError):
+            step_packml_state("Stopped", "start")
+
+        # Standards Pack ZIP bundle
+        zbytes = build_standards_pack_zip({"gmp_sop": {"sop_number": "SOP-Z1"}})
+        with zipfile.ZipFile(io.BytesIO(zbytes), "r") as zf:
+            names = set(zf.namelist())
+            self.assertIn("00_SOURCES_AND_ATTRIBUTION.json", names)
+            self.assertIn("01_GMP/SOP_and_Data_Record.md", names)
+            self.assertIn("02_GAMP5/VModel_Traceability_Matrix.csv", names)
+            self.assertIn("03_ISA95/ISA95_Hierarchy_and_B2M.json", names)
+            self.assertIn("04_ISA88_PackML/PackML_17_States.csv", names)
+
+        # Expanded knowledge-search citations across all 4 standards
+        for q, expected_doc in [
+            ("ISO 5 particles HEPA 503B", "GMP-503B"),
+            ("WHO status labels yellow green red", "GMP-WHO1"),
+            ("GAMP 5 Category 4 CSA", "GAMP-5-2E"),
+            ("ISA-95 B2M hierarchy ERP MES", "ISA-95-AG5"),
+            ("PackML 17 states ISA-88", "ISA-88-PML"),
+        ]:
+            hits = acl_search_documents(q, role="employee")
+            self.assertTrue(any(h["doc_id"] == expected_doc for h in hits), f"Expected {expected_doc} for {q}")
+
+        # PostgresStandardsArtifactStore sets FORCE RLS context
+        calls: list[str] = []
+
+        class _RecCur:
+            def execute(self, sql, _params=None):
+                calls.append(" ".join(sql.split()))
+            def fetchall(self):
+                return []
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+
+        class _RecConn:
+            def cursor(self):
+                return _RecCur()
+            def commit(self):
+                return None
+            def rollback(self):
+                return None
+            def close(self):
+                return None
+
+        PostgresStandardsArtifactStore(lambda: _RecConn()).list_artifacts(
+            actor_user_id="11111111-1111-4111-8111-1111111111a1", actor_role="employee"
+        )
+        self.assertIn("set_config('app.current_user_id'", calls[0])
+        self.assertIn("set_config('app.current_role'", calls[1])
+        self.assertIn("FROM compliance.standards_artifacts", calls[2])
 
 
 if __name__ == "__main__":
