@@ -14,6 +14,7 @@ import {
   VmConsolesView,
 } from "@/components/tools/CorporateSuiteViews";
 import { CostEstimatorView } from "@/components/tools/CostEstimatorView";
+import { FatSuiteView } from "@/components/tools/FatSuiteView";
 import { OpsReportsView } from "@/components/tools/OpsReportsView";
 import {
   CatalogSampleView,
@@ -68,6 +69,8 @@ export default function ToolPage() {
       return <SharedDriveView />;
     case "my-sandbox":
       return <MySandboxView />;
+    case "fat-suite":
+      return <FatSuiteView />;
     case "knowledge-search":
       return (
         <div className="card">

@@ -79,6 +79,7 @@ export function ToolIcon({ slug, size = 16 }: { slug: string; size?: number }) {
     case "job-runner": return <IconBolt size={size} />;
     case "ops-reports": return <IconChart size={size} />;
     case "timesheet-analytics": return <IconAudit size={size} />;
+    case "fat-suite": return <IconTasks size={size} />;
     case "systems-map": return <IconCatalog size={size} />;
     case "onboarding-hub": return <IconTasks size={size} />;
     case "shared-drive": return <IconReview size={size} />;

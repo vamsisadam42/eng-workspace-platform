@@ -23,6 +23,14 @@ from tools.corporate_suite import (
     PostgresVmRequestStore,
     sanitize_filename,
 )
+from tools.fat_engine import (
+    FAT_ENGINES,
+    FAT_TEST_LIBRARY,
+    PostgresFatStore,
+    build_fat_report_markdown,
+    compute_fat_summary,
+    export_fat_csv_safe,
+)
 from tools.domain import (
     ComplianceIntakeStore,
     PostgresComplianceStore,
@@ -553,6 +561,51 @@ class DomainToolTests(unittest.TestCase):
         calls.clear()
         PostgresSandboxStore(lambda: _RecConn()).list_items(actor_user_id="11111111-1111-4111-8111-1111111111a1", actor_role="employee")
         self.assertIn("work.sandbox_items", calls[2])
+
+    def test_fat_suite_engines_summary_exports_and_rls(self) -> None:
+        self.assertEqual(len(FAT_ENGINES), 4)
+        self.assertEqual(len(FAT_TEST_LIBRARY), 34)
+        tests = [
+            {"test_code": "PLC-01", "engine_key": "plc_controls", "title": "=CMD|x", "acceptance_criteria": "OK", "result": "pass", "actual_reading": "24V", "executed_by": "alice"},
+            {"test_code": "PLC-02", "engine_key": "plc_controls", "title": "Failover", "acceptance_criteria": "OK", "result": "fail", "actual_reading": "drop", "executed_by": "alice"},
+        ]
+        punch = [{"test_code": "PLC-02", "severity": "critical", "description": "UPS drop", "owner_team": "controls", "status": "open", "created_by": "alice"}]
+        s = compute_fat_summary(tests, punch)
+        self.assertEqual(s["passed"], 1)
+        self.assertEqual(s["failed"], 1)
+        self.assertEqual(s["open_critical"], 1)
+        self.assertFalse(s["ready_for_sat"])
+
+        proj = {"project_code": "FAT-T1", "system_name": "Skid", "client_name": "Acme", "engines": ["plc_controls"], "status": "in_execution"}
+        csv_txt = export_fat_csv_safe(proj, tests, punch)
+        self.assertIn("'=CMD|x", csv_txt)
+        md = build_fat_report_markdown(proj, tests, punch)
+        self.assertIn("Appendix D", md)
+        self.assertIn("HOLD — OPEN ITEMS", md)
+
+        calls: list[str] = []
+
+        class _RecCur:
+            def execute(self, sql, _params=None):
+                calls.append(" ".join(sql.split()))
+            def fetchall(self):
+                return []
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+
+        class _RecConn:
+            def cursor(self):
+                return _RecCur()
+            def commit(self):
+                return None
+            def close(self):
+                return None
+
+        PostgresFatStore(lambda: _RecConn()).list_projects(actor_user_id="11111111-1111-4111-8111-1111111111a1", actor_role="employee")
+        self.assertIn("set_config('app.current_user_id'", calls[0])
+        self.assertIn("work.fat_projects", calls[2])
 
 
 if __name__ == "__main__":

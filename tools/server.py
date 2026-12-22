@@ -24,6 +24,13 @@ from tools.corporate_suite import (
     PostgresSharedDriveStore,
     PostgresVmRequestStore,
 )
+from tools.fat_engine import (
+    FAT_ENGINES,
+    FAT_TEST_LIBRARY,
+    PostgresFatStore,
+    build_fat_report_markdown,
+    export_fat_csv_safe,
+)
 from tools.domain import (
     ALLOWED_JOBS,
     ComplianceIntakeStore,
@@ -212,6 +219,7 @@ def make_tool_handler(
     pg_vm_reqs = PostgresVmRequestStore(rt_cf) if rt_cf else None
     pg_drive = PostgresSharedDriveStore(rt_cf) if rt_cf else None
     pg_sandbox = PostgresSandboxStore(rt_cf) if rt_cf else None
+    pg_fat = PostgresFatStore(rt_cf) if rt_cf else None
     job_history: list[dict[str, Any]] = []
     allowed_roles = TOOL_ACL[tool_name]
     do_verify = verify_fn or (lambda tok: verify_session_remote(core_verify_url, internal_key, tok))
@@ -878,6 +886,68 @@ def make_tool_handler(
                             return
                         pg_sandbox.delete_item(str(body.get("item_id", "")), actor_user_id=uid, actor_role=role)
                         self._send_json(200, {"ok": True})
+                        return
+                    # 6. FAT Document & Execution Suite (4 engines, 34 tests, Appendix D)
+                    if method == "GET" and path == "/api/fat/catalog":
+                        self._send_json(200, {"engines": FAT_ENGINES, "test_count": len(FAT_TEST_LIBRARY)})
+                        return
+                    if method == "GET" and path == "/api/fat/projects":
+                        rows = pg_fat.list_projects(actor_user_id=uid, actor_role=role) if (pg_fat and uid) else []
+                        self._send_json(200, {"projects": rows, "engines": FAT_ENGINES})
+                        return
+                    if method == "POST" and path == "/api/fat/projects":
+                        body = self._read_json()
+                        if not (pg_fat and uid):
+                            self._send_json(503, {"error": "db_unavailable"})
+                            return
+                        detail = pg_fat.create_project(body, actor_user_id=uid, actor_username=uname, actor_role=role)
+                        self._send_json(201, detail)
+                        return
+                    if method == "GET" and path == "/api/fat/detail":
+                        fid = qs.get("fat_id", [""])[0]
+                        if not (pg_fat and uid):
+                            self._send_json(503, {"error": "db_unavailable"})
+                            return
+                        self._send_json(200, pg_fat.get_detail(fid, actor_user_id=uid, actor_role=role))
+                        return
+                    if method == "POST" and path == "/api/fat/test":
+                        body = self._read_json()
+                        if not (pg_fat and uid):
+                            self._send_json(503, {"error": "db_unavailable"})
+                            return
+                        self._send_json(200, pg_fat.record_test_result(body, actor_user_id=uid, actor_username=uname, actor_role=role))
+                        return
+                    if method == "POST" and path == "/api/fat/punch":
+                        body = self._read_json()
+                        if not (pg_fat and uid):
+                            self._send_json(503, {"error": "db_unavailable"})
+                            return
+                        self._send_json(201, pg_fat.add_punch(body, actor_user_id=uid, actor_username=uname, actor_role=role))
+                        return
+                    if method == "POST" and path == "/api/fat/punch/status":
+                        body = self._read_json()
+                        if not (pg_fat and uid):
+                            self._send_json(503, {"error": "db_unavailable"})
+                            return
+                        self._send_json(200, pg_fat.update_punch_status(body, actor_user_id=uid, actor_username=uname, actor_role=role))
+                        return
+                    if method == "GET" and path == "/api/fat/export-csv":
+                        fid = qs.get("fat_id", [""])[0]
+                        if not (pg_fat and uid):
+                            self._send_json(503, {"error": "db_unavailable"})
+                            return
+                        d = pg_fat.get_detail(fid, actor_user_id=uid, actor_role=role)
+                        code = "".join(c for c in d["project"]["project_code"] if c.isalnum() or c in "-_") or "FAT"
+                        self._send_text(200, export_fat_csv_safe(d["project"], d["tests"], d["punchlist"]), "text/csv; charset=utf-8", f"{code}-Checksheet.csv")
+                        return
+                    if method == "GET" and path == "/api/fat/export-md":
+                        fid = qs.get("fat_id", [""])[0]
+                        if not (pg_fat and uid):
+                            self._send_json(503, {"error": "db_unavailable"})
+                            return
+                        d = pg_fat.get_detail(fid, actor_user_id=uid, actor_role=role)
+                        code = "".join(c for c in d["project"]["project_code"] if c.isalnum() or c in "-_") or "FAT"
+                        self._send_text(200, build_fat_report_markdown(d["project"], d["tests"], d["punchlist"]), "text/markdown; charset=utf-8", f"{code}-Report.md")
                         return
 
                 self._send_json(404, {"error": "not_found", "detail": "Tool endpoint not found."})
