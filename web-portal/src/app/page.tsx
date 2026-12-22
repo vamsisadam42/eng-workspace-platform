@@ -48,10 +48,15 @@ const APP_DETAILS: Record<string, { title: string; subtitle: string; meta: strin
     subtitle: "Pre-approved engineering validation workflows with persisted execution history.",
     meta: "ewp-job-runner · app_owner / admin",
   },
+  "workspace-suite": {
+    title: "Onboarding & Corporate Suite",
+    subtitle: "Day-1 onboarding checklist, training rings, Roles & Systems Map, VM Approval Queue, Shared Drive, and My Sandbox.",
+    meta: "ewp-workspace-suite · PostgreSQL 16 FORCE RLS",
+  },
   "vm-access-stub": {
-    title: "Lab Access",
-    subtitle: "Role-based entitlement checks for isolated engineering lab VM environments.",
-    meta: "ewp-vm-access · Entitlement preview",
+    title: "VM Consoles & Access Queue",
+    subtitle: "Lab VM inventory (PCS 7, Opcenter, TIA Portal, Studio 5000) with manager approval workflow & expiry tracking.",
+    meta: "ewp-workspace-suite · Manager Queue",
   },
 };
 

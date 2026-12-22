@@ -308,6 +308,29 @@ services:
       timeout: 3s
       retries: 5
 
+  workspace-suite:
+    image: ewp-tool-ops-reports:1.0.0
+    <<: *tool-security
+    environment:
+      TOOL_NAME: workspace-suite
+      TOOL_PORT: "8011"
+      EWP_INTERNAL_API_KEY: ${EWP_INTERNAL_API_KEY}
+      EWP_CORE_VERIFY_URL: http://core-api:8000/internal/verify
+      EWP_DB_HOST: postgres
+      EWP_DB_PORT: "5432"
+      EWP_DB_NAME: ${EWP_DB_NAME}
+      EWP_DB_RUNTIME_PASSWORD: ${EWP_DB_RUNTIME_PASSWORD}
+    networks: [ewp_data, ewp_internal]
+    depends_on:
+      postgres: { condition: service_healthy }
+      ops-reports: { condition: service_started }
+      core-api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8011/health',timeout=2).status==200 else 1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
   gateway:
     image: nginxinc/nginx-unprivileged:1.27-alpine
     restart: unless-stopped
@@ -337,6 +360,7 @@ services:
       ops-reports: { condition: service_healthy }
       vm-access-stub: { condition: service_healthy }
       timesheet-analytics: { condition: service_healthy }
+      workspace-suite: { condition: service_healthy }
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health >/dev/null || exit 1"]
       interval: 10s

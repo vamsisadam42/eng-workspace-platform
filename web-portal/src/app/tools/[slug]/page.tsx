@@ -6,12 +6,18 @@ import React, { Suspense } from "react";
 import { useAuth } from "@/components/AuthProvider";
 import { AssistantWorkspace } from "@/components/tools/AssistantWorkspace";
 import { ComplianceStudioView } from "@/components/tools/ComplianceStudioView";
+import {
+  MySandboxView,
+  OnboardingHubView,
+  SharedDriveView,
+  SystemsMapView,
+  VmConsolesView,
+} from "@/components/tools/CorporateSuiteViews";
 import { CostEstimatorView } from "@/components/tools/CostEstimatorView";
 import { OpsReportsView } from "@/components/tools/OpsReportsView";
 import {
   CatalogSampleView,
   JobRunnerView,
-  VmAccessView,
 } from "@/components/tools/OtherToolViews";
 import { ScheduleHubView } from "@/components/tools/ScheduleHubView";
 import { TimesheetAnalyticsView } from "@/components/tools/TimesheetAnalyticsView";
@@ -53,7 +59,15 @@ export default function ToolPage() {
     case "job-runner":
       return <JobRunnerView />;
     case "vm-access-stub":
-      return <VmAccessView />;
+      return <VmConsolesView />;
+    case "systems-map":
+      return <SystemsMapView />;
+    case "onboarding-hub":
+      return <OnboardingHubView />;
+    case "shared-drive":
+      return <SharedDriveView />;
+    case "my-sandbox":
+      return <MySandboxView />;
     case "knowledge-search":
       return (
         <div className="card">

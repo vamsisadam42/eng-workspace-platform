@@ -13,6 +13,17 @@ from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 
 from tools.assistant_engine import build_hybrid_answer
+from tools.corporate_suite import (
+    DEFAULT_ONBOARDING_STEPS,
+    DEFAULT_TRAINING_TRACKS,
+    PURDUE_SYSTEMS_MAP,
+    SHARED_DRIVE_FOLDERS,
+    VM_INVENTORY,
+    PostgresOnboardingStore,
+    PostgresSandboxStore,
+    PostgresSharedDriveStore,
+    PostgresVmRequestStore,
+)
 from tools.domain import (
     ALLOWED_JOBS,
     ComplianceIntakeStore,
@@ -82,6 +93,7 @@ TOOL_ACL: dict[str, set[str]] = {
     "ops-reports": {"employee", "app_owner", "platform_admin"},
     "vm-access-stub": {"app_owner", "platform_admin"},
     "timesheet-analytics": {"employee", "app_owner", "platform_admin"},
+    "workspace-suite": {"employee", "app_owner", "platform_admin"},
 }
 
 
@@ -196,6 +208,10 @@ def make_tool_handler(
     pg_schedules = PostgresScheduleStore(rt_cf) if rt_cf else None
     pg_artifacts = PostgresStandardsArtifactStore(rt_cf) if rt_cf else None
     pg_timesheets = PostgresTimesheetStore(rt_cf) if rt_cf else None
+    pg_onboarding = PostgresOnboardingStore(rt_cf) if rt_cf else None
+    pg_vm_reqs = PostgresVmRequestStore(rt_cf) if rt_cf else None
+    pg_drive = PostgresSharedDriveStore(rt_cf) if rt_cf else None
+    pg_sandbox = PostgresSandboxStore(rt_cf) if rt_cf else None
     job_history: list[dict[str, Any]] = []
     allowed_roles = TOOL_ACL[tool_name]
     do_verify = verify_fn or (lambda tok: verify_session_remote(core_verify_url, internal_key, tok))
@@ -745,6 +761,123 @@ def make_tool_handler(
                             self._send_json(200, {"deleted": deleted, "analytics": compute_utilization_analytics([])})
                         else:
                             self._send_json(503, {"error": "db_unavailable", "detail": "Durable store not configured."})
+                        return
+
+                elif tool_name == "workspace-suite":
+                    uid = str(user.get("user_id", ""))
+                    role = str(user.get("platform_role", "employee"))
+                    uname = str(user.get("username", ""))
+                    # 1. Roles & Systems Map
+                    if method == "GET" and path == "/api/systems-map":
+                        self._send_json(200, {"levels": PURDUE_SYSTEMS_MAP, "synthetic": True})
+                        return
+                    # 2. Onboarding & Training
+                    if method == "GET" and path == "/api/onboarding":
+                        if pg_onboarding and uid:
+                            self._send_json(200, pg_onboarding.get_state(actor_user_id=uid, actor_role=role))
+                        else:
+                            self._send_json(200, {"steps": DEFAULT_ONBOARDING_STEPS, "tracks": DEFAULT_TRAINING_TRACKS, "onboarding_pct": 0, "avg_training_pct": 0})
+                        return
+                    if method == "POST" and path == "/api/onboarding/step":
+                        body = self._read_json()
+                        if not (pg_onboarding and uid):
+                            self._send_json(503, {"error": "db_unavailable"})
+                            return
+                        state = pg_onboarding.toggle_step(str(body.get("step_key", "")), bool(body.get("completed", True)), actor_user_id=uid, actor_role=role)
+                        self._send_json(200, state)
+                        return
+                    if method == "POST" and path == "/api/onboarding/training":
+                        body = self._read_json()
+                        if not (pg_onboarding and uid):
+                            self._send_json(503, {"error": "db_unavailable"})
+                            return
+                        state = pg_onboarding.update_training(
+                            str(body.get("track_key", "")),
+                            int(body.get("progress_pct", 0)),
+                            body.get("cert_expires_on"),
+                            actor_user_id=uid,
+                            actor_role=role,
+                        )
+                        self._send_json(200, state)
+                        return
+                    # 3. VM Consoles & Manager Approval Queue
+                    if method == "GET" and path == "/api/vms":
+                        reqs = pg_vm_reqs.list_requests(actor_user_id=uid, actor_role=role) if (pg_vm_reqs and uid) else []
+                        self._send_json(200, {"inventory": VM_INVENTORY, "requests": reqs, "can_approve": role in ("app_owner", "platform_admin")})
+                        return
+                    if method == "POST" and path == "/api/vms/request":
+                        body = self._read_json()
+                        if not (pg_vm_reqs and uid):
+                            self._send_json(503, {"error": "db_unavailable"})
+                            return
+                        rec = pg_vm_reqs.create_request(body, actor_user_id=uid, actor_username=uname, actor_role=role)
+                        self._send_json(201, {"request": rec})
+                        return
+                    if method == "POST" and path == "/api/vms/decide":
+                        body = self._read_json()
+                        if not (pg_vm_reqs and uid):
+                            self._send_json(503, {"error": "db_unavailable"})
+                            return
+                        rec = pg_vm_reqs.decide_request(
+                            str(body.get("request_id", "")),
+                            str(body.get("decision", "")),
+                            str(body.get("decision_note", "")),
+                            actor_user_id=uid,
+                            actor_username=uname,
+                            actor_role=role,
+                        )
+                        self._send_json(200, {"request": rec})
+                        return
+                    # 4. Shared Drive
+                    if method == "GET" and path == "/api/drive/files":
+                        folder = qs.get("folder", [""])[0]
+                        files = pg_drive.list_files(actor_user_id=uid, actor_role=role, folder=folder) if (pg_drive and uid) else []
+                        self._send_json(200, {"folders": SHARED_DRIVE_FOLDERS, "files": files})
+                        return
+                    if method == "GET" and path == "/api/drive/download":
+                        fid = qs.get("file_id", [""])[0]
+                        if not (pg_drive and uid):
+                            self._send_json(503, {"error": "db_unavailable"})
+                            return
+                        fobj = pg_drive.get_file(fid, actor_user_id=uid, actor_role=role)
+                        self._send_text(200, fobj["content_text"], fobj["content_type"] + "; charset=utf-8", fobj["filename"])
+                        return
+                    if method == "POST" and path == "/api/drive/upload":
+                        body = self._read_json()
+                        if not (pg_drive and uid):
+                            self._send_json(503, {"error": "db_unavailable"})
+                            return
+                        rec = pg_drive.upload_file(body, actor_user_id=uid, actor_username=uname, actor_role=role)
+                        self._send_json(201, {"file": rec})
+                        return
+                    # 5. My Sandbox (strictly owner-only)
+                    if method == "GET" and path == "/api/sandbox":
+                        items = pg_sandbox.list_items(actor_user_id=uid, actor_role=role) if (pg_sandbox and uid) else []
+                        self._send_json(200, {"items": items})
+                        return
+                    if method == "POST" and path == "/api/sandbox/add":
+                        body = self._read_json()
+                        if not (pg_sandbox and uid):
+                            self._send_json(503, {"error": "db_unavailable"})
+                            return
+                        item = pg_sandbox.add_item(body, actor_user_id=uid, actor_role=role)
+                        self._send_json(201, {"item": item})
+                        return
+                    if method == "POST" and path == "/api/sandbox/toggle":
+                        body = self._read_json()
+                        if not (pg_sandbox and uid):
+                            self._send_json(503, {"error": "db_unavailable"})
+                            return
+                        pg_sandbox.toggle_item(str(body.get("item_id", "")), bool(body.get("done", True)), actor_user_id=uid, actor_role=role)
+                        self._send_json(200, {"ok": True})
+                        return
+                    if method == "POST" and path == "/api/sandbox/delete":
+                        body = self._read_json()
+                        if not (pg_sandbox and uid):
+                            self._send_json(503, {"error": "db_unavailable"})
+                            return
+                        pg_sandbox.delete_item(str(body.get("item_id", "")), actor_user_id=uid, actor_role=role)
+                        self._send_json(200, {"ok": True})
                         return
 
                 self._send_json(404, {"error": "not_found", "detail": "Tool endpoint not found."})

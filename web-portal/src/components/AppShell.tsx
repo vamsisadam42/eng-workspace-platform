@@ -25,8 +25,12 @@ const TOOL_LINKS = [
   { slug: "ops-reports", label: "Plant Operations", desc: "Site equipment status & utilization telemetry", roles: ["employee", "app_owner", "platform_admin"], pill: "" },
   { slug: "catalog-sample", label: "Parts & Standards", desc: "Standardized engineering components & lead times", roles: ["employee", "app_owner", "platform_admin"], pill: "" },
   { slug: "assistant-ui", label: "AI Assistant", desc: "Hybrid company docs, app data & live web search Q&A", roles: ["employee", "app_owner", "platform_admin"], pill: "AI" },
+  { slug: "systems-map", label: "Roles & Systems Map", desc: "Purdue L4 ERP to L0-1 PLC/DCS role architecture", roles: ["employee", "app_owner", "platform_admin"], pill: "" },
+  { slug: "onboarding-hub", label: "Onboarding & Training", desc: "8-step checklist & GAMP/ISA/MES training rings", roles: ["employee", "app_owner", "platform_admin"], pill: "" },
+  { slug: "my-sandbox", label: "My Sandbox", desc: "Private reminders, notes, Git log & vault labels", roles: ["employee", "app_owner", "platform_admin"], pill: "" },
+  { slug: "shared-drive", label: "Shared Drive", desc: "Team folders with SHA-256 checksum & role ACLs", roles: ["employee", "app_owner", "platform_admin"], pill: "" },
+  { slug: "vm-access-stub", label: "VM Consoles & Access", desc: "Lab VM inventory & manager approval queue", roles: ["employee", "app_owner", "platform_admin"], pill: "" },
   { slug: "job-runner", label: "Automation Jobs", desc: "Allowlisted validation jobs & run history", roles: ["app_owner", "platform_admin"], pill: "" },
-  { slug: "vm-access-stub", label: "Lab Access", desc: "Role-based lab VM entitlement requests", roles: ["app_owner", "platform_admin"], pill: "STUB" },
 ];
 
 const ROLE_LABELS: Record<string, string> = {

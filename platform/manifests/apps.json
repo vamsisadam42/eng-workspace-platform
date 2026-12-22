@@ -141,6 +141,20 @@
       "allowed_roles": ["employee", "app_owner", "platform_admin"],
       "status": "active",
       "description": "Incremental Replicon CSV import, USA & AUS billed vs overhead classification, and utilization trends."
+    },
+    {
+      "app_slug": "workspace-suite",
+      "display_name": "Corporate Workspace Suite",
+      "category": "Engineering Tools",
+      "route_prefix": "/tools/onboarding-hub",
+      "internal_host": "workspace-suite",
+      "internal_port": 8011,
+      "gateway_exposed": true,
+      "owner_team": "platform-eng",
+      "version": "4.0.0",
+      "allowed_roles": ["employee", "app_owner", "platform_admin"],
+      "status": "active",
+      "description": "Onboarding & Training, Roles & Systems Map, VM Approval Queue, Shared Drive, and My Sandbox."
     }
   ]
 }

@@ -12,6 +12,17 @@ from tools.assistant_engine import (
     search_web_sources,
     search_web_wikipedia,
 )
+from tools.corporate_suite import (
+    DEFAULT_ONBOARDING_STEPS,
+    DEFAULT_TRAINING_TRACKS,
+    PURDUE_SYSTEMS_MAP,
+    VM_INVENTORY,
+    PostgresOnboardingStore,
+    PostgresSandboxStore,
+    PostgresSharedDriveStore,
+    PostgresVmRequestStore,
+    sanitize_filename,
+)
 from tools.domain import (
     ComplianceIntakeStore,
     PostgresComplianceStore,
@@ -491,6 +502,57 @@ class DomainToolTests(unittest.TestCase):
         off = build_hybrid_answer("PackML 17 states", company_docs=comp_docs, mode="hybrid", web_fetch_fn=_boom)
         self.assertEqual(off["web_status"], "unavailable")
         self.assertTrue(bool(off["company_answer"]))
+
+    def test_corporate_suite_models_and_rls_stores(self) -> None:
+        self.assertEqual(len(DEFAULT_ONBOARDING_STEPS), 8)
+        self.assertEqual(len(DEFAULT_TRAINING_TRACKS), 6)
+        self.assertEqual(len(PURDUE_SYSTEMS_MAP), 4)
+        self.assertEqual(len(VM_INVENTORY), 9)
+        self.assertEqual(sanitize_filename("../../evil file?.md"), "evil_file_.md")
+
+        calls: list[str] = []
+
+        class _RecCur:
+            rowcount = 1
+            def execute(self, sql, _params=None):
+                calls.append(" ".join(sql.split()))
+            def fetchall(self):
+                return []
+            def fetchone(self):
+                return None
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+
+        class _RecConn:
+            def cursor(self):
+                return _RecCur()
+            def commit(self):
+                return None
+            def rollback(self):
+                return None
+            def close(self):
+                return None
+
+        # Verify all 4 stores set transaction-local FORCE RLS context
+        PostgresOnboardingStore(lambda: _RecConn()).get_state(actor_user_id="11111111-1111-4111-8111-1111111111a1", actor_role="employee")
+        self.assertIn("set_config('app.current_user_id'", calls[0])
+        self.assertIn("work.onboarding_progress", calls[2])
+
+        calls.clear()
+        PostgresVmRequestStore(lambda: _RecConn()).list_requests(actor_user_id="11111111-1111-4111-8111-1111111111a1", actor_role="employee")
+        self.assertIn("work.vm_access_requests", calls[2])
+        with self.assertRaises(PermissionError):
+            PostgresVmRequestStore(lambda: _RecConn()).decide_request("r1", "approved", "", actor_user_id="11111111-1111-4111-8111-1111111111a1", actor_username="alice", actor_role="employee")
+
+        calls.clear()
+        PostgresSharedDriveStore(lambda: _RecConn()).list_files(actor_user_id="11111111-1111-4111-8111-1111111111a1", actor_role="employee")
+        self.assertIn("work.shared_files", calls[2])
+
+        calls.clear()
+        PostgresSandboxStore(lambda: _RecConn()).list_items(actor_user_id="11111111-1111-4111-8111-1111111111a1", actor_role="employee")
+        self.assertIn("work.sandbox_items", calls[2])
 
 
 if __name__ == "__main__":
