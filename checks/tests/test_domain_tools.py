@@ -23,6 +23,7 @@ from tools.corporate_suite import (
     PostgresVmRequestStore,
     sanitize_filename,
 )
+from tools.crm_engine import PostgresCrmStore, compute_crm_summary
 from tools.fat_engine import (
     FAT_ENGINES,
     FAT_TEST_LIBRARY,
@@ -31,6 +32,7 @@ from tools.fat_engine import (
     compute_fat_summary,
     export_fat_csv_safe,
 )
+from tools.xlsx_reader import build_sample_xlsx_bytes, excel_serial_to_date_str, xlsx_bytes_to_csv
 from tools.domain import (
     ComplianceIntakeStore,
     PostgresComplianceStore,
@@ -606,6 +608,59 @@ class DomainToolTests(unittest.TestCase):
         PostgresFatStore(lambda: _RecConn()).list_projects(actor_user_id="11111111-1111-4111-8111-1111111111a1", actor_role="employee")
         self.assertIn("set_config('app.current_user_id'", calls[0])
         self.assertIn("work.fat_projects", calls[2])
+
+    def test_xlsx_reader_and_crm_sync_engine(self) -> None:
+        # 1. Pure-Python .xlsx roundtrip into Replicon CSV parser
+        sample_csv = generate_sample_csv()
+        xlsx_raw = build_sample_xlsx_bytes(sample_csv)
+        self.assertGreater(len(xlsx_raw), 400)
+        csv_back = xlsx_bytes_to_csv(xlsx_raw)
+        parsed = parse_replicon_csv(csv_back)
+        self.assertEqual(len(parsed["entries"]), len(SAMPLE_TIMESHEET_ROWS))
+        self.assertEqual(excel_serial_to_date_str("46373"), "2026-12-17")
+
+        # 2. Invalid .xlsx raises ValueError
+        with self.assertRaises(ValueError):
+            xlsx_bytes_to_csv(b"not a zip")
+
+        # 3. CRM summary rollup
+        deals = [
+            {"stage": "won", "contract_value": "100000.00", "target_margin_pct": 20},
+            {"stage": "negotiation", "contract_value": "50000.00", "target_margin_pct": 30},
+            {"stage": "lost", "contract_value": "99999.00", "target_margin_pct": 10},
+        ]
+        s = compute_crm_summary(deals)
+        self.assertEqual(s["won_count"], 1)
+        self.assertEqual(s["won_backlog"], "100000.00")
+        self.assertEqual(s["pipeline_value"], "150000.00")
+        self.assertEqual(s["avg_margin_pct"], 25.0)
+
+        # 4. PostgresCrmStore sets FORCE RLS context
+        calls: list[str] = []
+
+        class _RecCur:
+            def execute(self, sql, _params=None):
+                calls.append(" ".join(sql.split()))
+            def fetchall(self):
+                return []
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+
+        class _RecConn:
+            def cursor(self):
+                return _RecCur()
+            def commit(self):
+                return None
+            def close(self):
+                return None
+
+        PostgresCrmStore(lambda: _RecConn()).list_deals_with_actuals(
+            actor_user_id="11111111-1111-4111-8111-1111111111a1", actor_role="employee"
+        )
+        self.assertIn("set_config('app.current_user_id'", calls[0])
+        self.assertIn("work.crm_deals", calls[2])
 
 
 if __name__ == "__main__":

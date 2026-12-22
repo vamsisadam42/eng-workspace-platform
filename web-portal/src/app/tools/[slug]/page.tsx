@@ -14,6 +14,7 @@ import {
   VmConsolesView,
 } from "@/components/tools/CorporateSuiteViews";
 import { CostEstimatorView } from "@/components/tools/CostEstimatorView";
+import { CrmSyncView } from "@/components/tools/CrmSyncView";
 import { FatSuiteView } from "@/components/tools/FatSuiteView";
 import { OpsReportsView } from "@/components/tools/OpsReportsView";
 import {
@@ -71,6 +72,8 @@ export default function ToolPage() {
       return <MySandboxView />;
     case "fat-suite":
       return <FatSuiteView />;
+    case "crm-sync":
+      return <CrmSyncView />;
     case "knowledge-search":
       return (
         <div className="card">

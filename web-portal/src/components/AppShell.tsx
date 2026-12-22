@@ -19,7 +19,8 @@ import { useTheme } from "./ThemeProvider";
 
 const TOOL_LINKS = [
   { slug: "cost-estimator", label: "Cost Estimator", desc: "Proposal studio, WBS norms, Staff Loading & PPTX export", roles: ["employee", "app_owner", "platform_admin"], pill: "" },
-  { slug: "fat-suite", label: "FAT Execution Suite", desc: "4 engines, 34 tests, tablet mode & Appendix D punch list", roles: ["employee", "app_owner", "platform_admin"], pill: "NEW" },
+  { slug: "crm-sync", label: "CRM & Commercial Sync", desc: "Proposals → pipeline → 1-click Schedule + FAT spawn", roles: ["employee", "app_owner", "platform_admin"], pill: "NEW" },
+  { slug: "fat-suite", label: "FAT Execution Suite", desc: "4 engines, 34 tests, tablet mode & Appendix D punch list", roles: ["employee", "app_owner", "platform_admin"], pill: "" },
   { slug: "timesheet-analytics", label: "Timesheets & Utilization", desc: "Replicon CSV import, USA/AUS billed vs overhead trends", roles: ["employee", "app_owner", "platform_admin"], pill: "" },
   { slug: "schedule-hub", label: "Schedule Hub", desc: "Gantt timeline, dependency cycle checks & capacity", roles: ["employee", "app_owner", "platform_admin"], pill: "" },
   { slug: "compliance-assist", label: "Compliance & Standards", desc: "GMP, GAMP 5, ISA-95 & ISA-88/PackML automation studio", roles: ["employee", "app_owner", "platform_admin"], pill: "" },

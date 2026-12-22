@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hmac
 import json
 import os
@@ -13,6 +14,8 @@ from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 
 from tools.assistant_engine import build_hybrid_answer
+from tools.crm_engine import PostgresCrmStore
+from tools.xlsx_reader import build_sample_xlsx_bytes, xlsx_bytes_to_csv
 from tools.corporate_suite import (
     DEFAULT_ONBOARDING_STEPS,
     DEFAULT_TRAINING_TRACKS,
@@ -220,6 +223,7 @@ def make_tool_handler(
     pg_drive = PostgresSharedDriveStore(rt_cf) if rt_cf else None
     pg_sandbox = PostgresSandboxStore(rt_cf) if rt_cf else None
     pg_fat = PostgresFatStore(rt_cf) if rt_cf else None
+    pg_crm = PostgresCrmStore(rt_cf) if rt_cf else None
     job_history: list[dict[str, Any]] = []
     allowed_roles = TOOL_ACL[tool_name]
     do_verify = verify_fn or (lambda tok: verify_session_remote(core_verify_url, internal_key, tok))
@@ -270,7 +274,7 @@ def make_tool_handler(
             length = int(self.headers.get("Content-Length", "0") or "0")
             if length <= 0:
                 return {}
-            if length > 512 * 1024:
+            if length > 2 * 1024 * 1024:
                 raise ValueError("Payload too large.")
             data = json.loads(self.rfile.read(length).decode("utf-8"))
             return data if isinstance(data, dict) else {}
@@ -675,6 +679,53 @@ def make_tool_handler(
                     if method == "GET" and path == "/api/sample-csv":
                         self._send_text(200, generate_sample_csv(), "text/csv; charset=utf-8", "replicon-sample-synthetic.csv")
                         return
+                    if method == "GET" and path == "/api/sample-xlsx":
+                        raw_xlsx = build_sample_xlsx_bytes(generate_sample_csv())
+                        self._send_bytes(
+                            200,
+                            raw_xlsx,
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            "replicon-sample-synthetic.xlsx",
+                        )
+                        return
+                    if method == "POST" and path == "/api/import-xlsx":
+                        body = self._read_json()
+                        b64 = str(body.get("file_base64", ""))
+                        if not b64:
+                            raise ValueError("Missing file_base64 payload.")
+                        raw_xlsx = base64.b64decode(b64)
+                        csv_text = xlsx_bytes_to_csv(raw_xlsx)
+                        default_region = str(body.get("default_region", "USA"))
+                        source_file = str(body.get("source_file", "replicon-import.xlsx"))
+                        parsed = parse_replicon_csv(csv_text, default_region=default_region, source_file=source_file)
+                        if pg_timesheets and user.get("user_id"):
+                            counts = pg_timesheets.import_entries(
+                                parsed["entries"],
+                                actor_user_id=str(user["user_id"]),
+                                actor_role=str(user["platform_role"]),
+                            )
+                            rows = pg_timesheets.list_entries(
+                                actor_user_id=str(user["user_id"]),
+                                actor_role=str(user["platform_role"]),
+                            )
+                            storage = "postgresql_rls"
+                        else:
+                            counts = {"inserted": 0, "skipped_duplicates": 0}
+                            rows = parsed["entries"]
+                            storage = "memory"
+                        analytics = compute_utilization_analytics(rows)
+                        self._send_json(
+                            201,
+                            {
+                                "storage": storage,
+                                "inserted": counts["inserted"],
+                                "skipped_duplicates": counts["skipped_duplicates"] + parsed["in_file_duplicates"],
+                                "invalid_rows": parsed["invalid_rows"],
+                                "analytics": analytics,
+                                "entries": rows,
+                            },
+                        )
+                        return
                     if method == "GET" and path == "/api/sample":
                         norm_rows = [normalize_entry(r, source_file="replicon-sample-synthetic.csv") for r in SAMPLE_TIMESHEET_ROWS]
                         analytics = compute_utilization_analytics(norm_rows)
@@ -948,6 +999,35 @@ def make_tool_handler(
                         d = pg_fat.get_detail(fid, actor_user_id=uid, actor_role=role)
                         code = "".join(c for c in d["project"]["project_code"] if c.isalnum() or c in "-_") or "FAT"
                         self._send_text(200, build_fat_report_markdown(d["project"], d["tests"], d["punchlist"]), "text/markdown; charset=utf-8", f"{code}-Report.md")
+                        return
+                    # 7. App 4: CRM & Commercial Sync
+                    if method == "GET" and path == "/api/crm/deals":
+                        if not (pg_crm and uid):
+                            self._send_json(503, {"error": "db_unavailable"})
+                            return
+                        self._send_json(200, pg_crm.list_deals_with_actuals(actor_user_id=uid, actor_role=role))
+                        return
+                    if method == "POST" and path == "/api/crm/deals":
+                        body = self._read_json()
+                        if not (pg_crm and uid):
+                            self._send_json(503, {"error": "db_unavailable"})
+                            return
+                        self._send_json(201, pg_crm.create_deal(body, actor_user_id=uid, actor_username=uname, actor_role=role))
+                        return
+                    if method == "POST" and path == "/api/crm/stage":
+                        body = self._read_json()
+                        if not (pg_crm and uid):
+                            self._send_json(503, {"error": "db_unavailable"})
+                            return
+                        self._send_json(200, pg_crm.update_stage(str(body.get("deal_id", "")), str(body.get("stage", "")), actor_user_id=uid, actor_role=role))
+                        return
+                    if method == "POST" and path == "/api/crm/promote":
+                        body = self._read_json()
+                        if not (pg_crm and uid):
+                            self._send_json(503, {"error": "db_unavailable"})
+                            return
+                        res = pg_crm.promote_to_delivery(str(body.get("deal_id", "")), actor_user_id=uid, actor_username=uname, actor_role=role)
+                        self._send_json(200, res)
                         return
 
                 self._send_json(404, {"error": "not_found", "detail": "Tool endpoint not found."})

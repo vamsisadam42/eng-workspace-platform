@@ -224,10 +224,43 @@ export function TimesheetAnalyticsView() {
     }
   }
 
+  async function downloadSampleXlsx() {
+    try {
+      const resp = await fetch(`${API_BASE}/api/sample-xlsx`, { credentials: "same-origin" });
+      if (!resp.ok) throw new Error(`Download failed (${resp.status})`);
+      triggerDownload(await resp.blob(), "replicon-sample-synthetic.xlsx");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Download failed.");
+    }
+  }
+
   function onFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
     setSourceFile(file.name);
+    if (file.name.toLowerCase().endsWith(".xlsx")) {
+      const reader = new FileReader();
+      reader.onload = async () => {
+        try {
+          const bytes = new Uint8Array(reader.result as ArrayBuffer);
+          let bin = "";
+          for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+          const b64 = btoa(bin);
+          const res = await apiFetch<{ inserted: number; skipped_duplicates: number; invalid_rows: Array<{ line: number; error: string }>; entries: TimesheetEntry[]; analytics: UtilizationAnalytics }>(`${API_BASE}/api/import-xlsx`, {
+            method: "POST",
+            body: JSON.stringify({ file_base64: b64, default_region: defaultRegion, source_file: file.name }),
+          });
+          setEntries(res.entries || []);
+          setAnalytics(res.analytics);
+          setLastImport({ inserted: res.inserted, skipped_duplicates: res.skipped_duplicates, invalid_rows: res.invalid_rows || [] });
+          setNotice(`Native Excel (.xlsx) import complete: ${res.inserted} inserted, ${res.skipped_duplicates} duplicates skipped.`);
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Excel import failed.");
+        }
+      };
+      reader.readAsArrayBuffer(file);
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => setCsvText(String(reader.result || ""));
     reader.readAsText(file);
@@ -507,14 +540,15 @@ export function TimesheetAnalyticsView() {
                 <div className="card-title">
                   <span>Incremental Replicon CSV Import</span>
                   <div className="row" style={{ gap: 6 }}>
-                    <button className="btn btn-sm" onClick={() => void downloadSampleCsv()}>Download Sample CSV</button>
+                    <button className="btn btn-sm" onClick={() => void downloadSampleCsv()}>Sample CSV</button>
+                    <button className="btn btn-sm" onClick={() => void downloadSampleXlsx()}>Sample .xlsx</button>
                     <button className="btn btn-sm btn-danger" onClick={() => void clearData()}>Clear My Data</button>
                   </div>
                 </div>
                 <div className="grid grid-2" style={{ gap: 10, marginBottom: 10 }}>
                   <div className="field">
-                    <label>Upload Replicon .csv File</label>
-                    <input type="file" accept=".csv,text/csv" onChange={onFileSelect} />
+                    <label>Upload Replicon .csv or Excel .xlsx File</label>
+                    <input type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={onFileSelect} />
                   </div>
                   <div className="field">
                     <label>Default Region (if blank in CSV)</label>
