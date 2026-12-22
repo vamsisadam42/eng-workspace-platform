@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import React from "react";
+import React, { Suspense } from "react";
 import { useAuth } from "@/components/AuthProvider";
 import { AssistantWorkspace } from "@/components/tools/AssistantWorkspace";
 import { ComplianceStudioView } from "@/components/tools/ComplianceStudioView";
@@ -33,7 +33,11 @@ export default function ToolPage() {
 
   switch (slug) {
     case "assistant-ui":
-      return <AssistantWorkspace />;
+      return (
+        <Suspense fallback={<div className="card">Loading AI Assistant…</div>}>
+          <AssistantWorkspace />
+        </Suspense>
+      );
     case "ops-reports":
       return <OpsReportsView />;
     case "schedule-hub":

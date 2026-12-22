@@ -12,6 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 
+from tools.assistant_engine import build_hybrid_answer
 from tools.domain import (
     ALLOWED_JOBS,
     ComplianceIntakeStore,
@@ -578,8 +579,13 @@ def make_tool_handler(
                         question = str(body.get("question", "")).strip()
                         if not question:
                             raise ValueError("Question is required.")
-                        docs = call_knowledge_search_internal(knowledge_search_url, internal_key, question, user)
-                        self._send_json(200, build_extractive_answer(question, docs))
+                        mode = str(body.get("mode", "hybrid")).strip().lower()
+                        docs = (
+                            call_knowledge_search_internal(knowledge_search_url, internal_key, question, user)
+                            if mode in ("hybrid", "company")
+                            else []
+                        )
+                        self._send_json(200, build_hybrid_answer(question, company_docs=docs, mode=mode))
                         return
 
                 elif tool_name == "job-runner":

@@ -4,6 +4,14 @@ from __future__ import annotations
 
 import unittest
 
+from tools.assistant_engine import (
+    _safe_http_url,
+    build_hybrid_answer,
+    search_company_data,
+    search_web_duckduckgo,
+    search_web_sources,
+    search_web_wikipedia,
+)
 from tools.domain import (
     ComplianceIntakeStore,
     PostgresComplianceStore,
@@ -423,6 +431,66 @@ class DomainToolTests(unittest.TestCase):
         self.assertIn("set_config('app.current_user_id'", calls[0])
         self.assertIn("set_config('app.current_role'", calls[1])
         self.assertIn("FROM work.timesheet_entries", calls[2])
+
+    def test_hybrid_assistant_company_data_and_web_search(self) -> None:
+        # 1. Company structured data search
+        hits = search_company_data("lead time PMP-100-SYN")
+        self.assertTrue(any(h["doc_id"] == "PMP-100-SYN" for h in hits))
+        iso_hits = search_company_data("ISO 5 cleanroom particles")
+        self.assertTrue(any(h["doc_id"] == "ISO-5" for h in iso_hits))
+
+        # 2. Safe URL validation & DDG redirect unwrapping
+        self.assertEqual(_safe_http_url("javascript:alert(1)"), "")
+        self.assertEqual(
+            _safe_http_url("//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fisa88"),
+            "https://example.com/isa88",
+        )
+
+        # 3. DDG Lite & Wikipedia parsers with stub fetchers
+        fake_ddg = (
+            '<a class="result-link" href="https://example.org/packml">PackML <b>Guide</b></a>'
+            '<td class="result-snippet">PackML defines &amp; standardizes 17 machine states.</td>'
+            '<a class="result-link" href="javascript:bad()">Bad Link</a>'
+        )
+        ddg_res = search_web_duckduckgo("PackML", fetch_fn=lambda _u: fake_ddg)
+        self.assertEqual(len(ddg_res), 1)
+        self.assertEqual(ddg_res[0]["title"], "PackML Guide")
+        self.assertIn("standardizes 17", ddg_res[0]["quote"])
+
+        fake_wiki = '{"query":{"search":[{"title":"ISA-88","snippet":"<span>ISA-88</span> is a batch control standard."}]}}'
+        wiki_res = search_web_wikipedia("ISA-88", fetch_fn=lambda _u: fake_wiki)
+        self.assertEqual(len(wiki_res), 1)
+        self.assertTrue(wiki_res[0]["url"].startswith("https://en.wikipedia.org/wiki/ISA-88"))
+
+        # 4. Sensitive query blocked from outbound web search
+        sec = search_web_sources("what is my api_key sk-abcdefghij12345")
+        self.assertEqual(sec["status"], "blocked_sensitive")
+        self.assertEqual(sec["results"], [])
+
+        # 5. Hybrid answer merges company docs + web search
+        def _fake_fetch(url: str) -> str:
+            return fake_wiki if "wikipedia.org" in url else fake_ddg
+
+        comp_docs = acl_search_documents("PackML 17 states", role="employee")
+        ans = build_hybrid_answer("PackML 17 states", company_docs=comp_docs, mode="hybrid", web_fetch_fn=_fake_fetch)
+        self.assertEqual(ans["mode"], "hybrid")
+        self.assertTrue(bool(ans["company_answer"]))
+        self.assertTrue(bool(ans["web_answer"]))
+        self.assertEqual(len(ans["sources_searched"]), 4)
+        self.assertEqual(ans["web_status"], "searched")
+
+        # 6. Company-only mode disables web search
+        co = build_hybrid_answer("PackML 17 states", company_docs=comp_docs, mode="company", web_fetch_fn=_fake_fetch)
+        self.assertEqual(co["web_status"], "disabled")
+        self.assertEqual(co["web_answer"], "")
+
+        # 7. Graceful degradation when web search raises
+        def _boom(_u: str) -> str:
+            raise OSError("offline")
+
+        off = build_hybrid_answer("PackML 17 states", company_docs=comp_docs, mode="hybrid", web_fetch_fn=_boom)
+        self.assertEqual(off["web_status"], "unavailable")
+        self.assertTrue(bool(off["company_answer"]))
 
 
 if __name__ == "__main__":

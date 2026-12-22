@@ -24,7 +24,7 @@ const TOOL_LINKS = [
   { slug: "compliance-assist", label: "Compliance & Standards", desc: "GMP, GAMP 5, ISA-95 & ISA-88/PackML automation studio", roles: ["employee", "app_owner", "platform_admin"], pill: "" },
   { slug: "ops-reports", label: "Plant Operations", desc: "Site equipment status & utilization telemetry", roles: ["employee", "app_owner", "platform_admin"], pill: "" },
   { slug: "catalog-sample", label: "Parts & Standards", desc: "Standardized engineering components & lead times", roles: ["employee", "app_owner", "platform_admin"], pill: "" },
-  { slug: "assistant-ui", label: "Engineering Assistant", desc: "Grounded SOP Q&A with verified citations", roles: ["employee", "app_owner", "platform_admin"], pill: "AI" },
+  { slug: "assistant-ui", label: "AI Assistant", desc: "Hybrid company docs, app data & live web search Q&A", roles: ["employee", "app_owner", "platform_admin"], pill: "AI" },
   { slug: "job-runner", label: "Automation Jobs", desc: "Allowlisted validation jobs & run history", roles: ["app_owner", "platform_admin"], pill: "" },
   { slug: "vm-access-stub", label: "Lab Access", desc: "Role-based lab VM entitlement requests", roles: ["app_owner", "platform_admin"], pill: "STUB" },
 ];

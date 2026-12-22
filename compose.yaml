@@ -208,7 +208,8 @@ services:
       EWP_INTERNAL_API_KEY: ${EWP_INTERNAL_API_KEY}
       EWP_CORE_VERIFY_URL: http://core-api:8000/internal/verify
       EWP_KNOWLEDGE_SEARCH_URL: http://knowledge-search:8005
-    networks: [ewp_internal]
+    # ewp_edge grants outbound web-search egress ONLY to assistant-ui (knowledge-search & DB remain internal)
+    networks: [ewp_internal, ewp_edge]
     depends_on:
       catalog-sample: { condition: service_started }
       core-api: { condition: service_healthy }

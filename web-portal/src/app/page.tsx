@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import React, { useEffect, useState } from "react";
 import { useAuth } from "@/components/AuthProvider";
-import { IconPlus, ToolIcon } from "@/components/Icons";
+import { IconPlus, IconSearch, ToolIcon } from "@/components/Icons";
 import { apiFetch, CatalogApp, PrivateTask, ReviewSnapshot } from "@/lib/api";
 
 const APP_DETAILS: Record<string, { title: string; subtitle: string; meta: string }> = {
@@ -55,10 +56,12 @@ const APP_DETAILS: Record<string, { title: string; subtitle: string; meta: strin
 };
 
 export default function HomePage() {
+  const router = useRouter();
   const { user, loading } = useAuth();
   const [apps, setApps] = useState<CatalogApp[]>([]);
   const [taskCount, setTaskCount] = useState(0);
   const [reviewCount, setReviewCount] = useState(0);
+  const [quickAsk, setQuickAsk] = useState("");
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -112,16 +115,39 @@ export default function HomePage() {
 
       {error && <div className="alert alert-error">{error}</div>}
 
-      {/* Deep-Navy Welcome Banner */}
-      <section className="hero-banner">
-        <div>
-          <h2>Welcome back, {firstName}</h2>
-          <p>All {activeCount + stubCount} engineering applications are running isolated. Press <span className="mono" style={{ background: "rgba(255,255,255,0.12)", padding: "1px 6px", borderRadius: 4 }}>Ctrl K</span> anytime to jump between apps.</p>
+      {/* Deep-Navy Welcome Banner + Ask the Assistant Quick Bar */}
+      <section className="hero-banner" style={{ flexDirection: "column", alignItems: "stretch", gap: 14 }}>
+        <div className="row between" style={{ width: "100%" }}>
+          <div>
+            <h2>Welcome back, {firstName}</h2>
+            <p>All {activeCount + stubCount} engineering applications are running isolated. Press <span className="mono" style={{ background: "rgba(255,255,255,0.12)", padding: "1px 6px", borderRadius: 4 }}>Ctrl K</span> anytime to jump between apps.</p>
+          </div>
+          <div className="row">
+            <Link href="/tasks" className="btn-hero-light"><IconPlus size={14} /> New Task</Link>
+            <Link href="/tools/assistant-ui" className="btn-hero-outline">Open Assistant ↗</Link>
+          </div>
         </div>
-        <div className="row">
-          <Link href="/tasks" className="btn-hero-light"><IconPlus size={14} /> New Task</Link>
-          <Link href="/tools/assistant-ui" className="btn-hero-outline">Open Assistant ↗</Link>
-        </div>
+        <form
+          className="row"
+          style={{ width: "100%", gap: 10 }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            const q = quickAsk.trim();
+            router.push(q ? `/tools/assistant-ui?q=${encodeURIComponent(q)}` : "/tools/assistant-ui");
+          }}
+        >
+          <div className="search-wrap" style={{ maxWidth: "none", flex: 1 }}>
+            <IconSearch />
+            <input
+              type="search"
+              placeholder="Ask the assistant — company SOPs, parts, GMP/GAMP 5, ISA-88, or live web search…"
+              value={quickAsk}
+              onChange={(e) => setQuickAsk(e.target.value)}
+              style={{ background: "var(--surface)", color: "var(--text)" }}
+            />
+          </div>
+          <button type="submit" className="btn-hero-light">Ask AI →</button>
+        </form>
       </section>
 
       {/* 5-Column Top-Accent KPI Strip */}
