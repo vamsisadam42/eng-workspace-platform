@@ -67,11 +67,10 @@ function initials(name: string): string {
 
 function ReticleMark() {
   return (
-    <svg width="24" height="24" viewBox="0 0 28 28" fill="none" aria-hidden="true">
-      <rect x="2" y="2" width="24" height="24" rx="6" fill="rgba(245,158,11,0.14)" stroke="#f59e0b" strokeWidth="1.4" />
-      <circle cx="14" cy="14" r="5" stroke="#14b8a6" strokeWidth="1.8" />
-      <circle cx="14" cy="14" r="1.8" fill="#f59e0b" />
-      <path d="M14 5v3M14 20v3M5 14h3M20 14h3" stroke="#f59e0b" strokeWidth="1.4" strokeLinecap="round" />
+    <svg width="26" height="26" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+      <rect x="1" y="1" width="26" height="26" rx="7" fill="#0a3161" />
+      <circle cx="14" cy="14" r="5.5" stroke="#fbbf24" strokeWidth="1.8" />
+      <circle cx="14" cy="14" r="2" fill="#ffffff" />
     </svg>
   );
 }
@@ -124,7 +123,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <header className="hud-bar">
         <Link href="/" className="hud-brand">
           <ReticleMark />
-          <span className="hud-wordmark">EWP <span>//</span> HUB</span>
+          <span className="hud-wordmark">EWP <span>HUB</span></span>
         </Link>
 
         <button type="button" className="hud-search" onClick={() => setPaletteOpen(true)}>
